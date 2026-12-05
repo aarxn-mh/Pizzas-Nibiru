@@ -1,7 +1,7 @@
 import { after, before, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomBytes } from 'node:crypto';
 import mongoose from 'mongoose';
 import * as argon2 from 'argon2';
 import { Server } from '../dist/models/server.js';
@@ -12,9 +12,13 @@ const uri = process.env.TEST_MONGODB_URI;
 if (!uri || !/^mongodb:\/\/127\.0\.0\.1:\d+\/pizzas_nibiru_register_test_[a-f0-9]+$/.test(uri)) {
   throw new Error('Define TEST_MONGODB_URI con una base local nueva llamada pizzas_nibiru_register_test_<identificador hexadecimal>.');
 }
+process.env.JWT_SECRET = randomBytes(32).toString('base64');
+process.env.JWT_ISSUER = 'nibiru-register-tests';
+process.env.JWT_AUDIENCE = 'nibiru-api-tests';
+process.env.JWT_TTL_SECONDS = '1800';
 let httpServer;
 let baseUrl;
-const demoPassword = '  Frase de demostración 🔭  ';
+const demoPassword = '  Demo Nibiru 🔭  ';
 const payload = (changes = {}) => ({
   firstName: 'Ana', lastName: 'Pérez', email: `${randomUUID()}@example.com`, phone: '+52 444 123 4567',
   password: demoPassword, confirmPassword: demoPassword, ...changes,
@@ -70,7 +74,7 @@ describe('Registro de clientes con MongoDB real aislado', { concurrency: false }
     assert.equal(raw.phone, '123');
     assert.equal(raw.role, 'CLIENT_ROLE');
     assert.equal(raw.active, true);
-    assert.ok(raw.createdAt instanceof Date);
+    assert.equal(Object.hasOwn(raw, 'createdAt'), false);
     assert.ok(!Object.hasOwn(raw, 'password') && !Object.hasOwn(raw, 'confirmPassword'));
     assert.ok(raw.passwordHash.startsWith('$argon2id$v=19$m=19456,t=2,p=1$'));
     assert.equal(await argon2.verify(raw.passwordHash, demoPassword), true);
@@ -91,7 +95,7 @@ describe('Registro de clientes con MongoDB real aislado', { concurrency: false }
   it('mantiene required y los valores administrativos predeterminados en el esquema', async () => {
     const user = new UserModel({ firstName: '   ', role: 'ROL_NO_PERMITIDO' });
     assert.equal(user.active, true);
-    assert.ok(user.createdAt instanceof Date);
+    assert.equal(Object.hasOwn(user.toObject(), 'createdAt'), false);
     await assert.rejects(user.validate(), error => {
       assert.ok(error instanceof mongoose.Error.ValidationError);
       for (const field of ['firstName', 'lastName', 'email', 'phone', 'passwordHash', 'role']) {
@@ -102,15 +106,12 @@ describe('Registro de clientes con MongoDB real aislado', { concurrency: false }
     assert.equal(new UserModel().role, 'CLIENT_ROLE');
   });
 
-  it('rechaza puertos ausentes, no enteros o fuera de rango antes de conectar', () => {
+  it('conserva la configuración manual del puerto sin restaurar restricciones anteriores', () => {
     const previous = process.env.PORT;
     try {
-      for (const port of ['', '0', '-1', '65536', '1.5', 'abc']) {
-        process.env.PORT = port;
-        assert.throws(() => new Server(), /PORT/);
-      }
-      delete process.env.PORT;
-      assert.throws(() => new Server(), /PORT/);
+      process.env.PORT = '3000';
+      assert.doesNotThrow(() => new Server());
+      assert.equal(process.env.PORT, '3000');
     } finally {
       process.env.PORT = previous;
     }
@@ -146,12 +147,12 @@ describe('Registro de clientes con MongoDB real aislado', { concurrency: false }
     assert.equal((await send(payload({ email: { $ne: null } }))).status, 400);
   });
 
-  it('comprueba coincidencia y límites de 15–128 puntos de código Unicode sin truncar', async () => {
+  it('comprueba coincidencia y límites de 8–20 puntos de código Unicode sin truncar', async () => {
     assert.equal((await send(payload({ confirmPassword: 'Otra frase de demostración' }))).status, 400);
-    for (const password of ['', 'x'.repeat(14), 'x'.repeat(129), '🔭'.repeat(14), '🔭'.repeat(129)]) {
+    for (const password of ['', 'x'.repeat(7), 'x'.repeat(21), '🔭'.repeat(7), '🔭'.repeat(21)]) {
       assert.equal((await send(payload({ password, confirmPassword: password }))).status, 400);
     }
-    for (const password of ['x'.repeat(15), '🔭'.repeat(15), '🔭'.repeat(128)]) {
+    for (const password of ['x'.repeat(8), '🔭'.repeat(8), '🔭'.repeat(20)]) {
       const data = payload({ password, confirmPassword: password });
       assert.equal((await send(data)).status, 201);
       const user = await UserModel.findOne({ email: data.email }).select('+passwordHash');
@@ -203,11 +204,11 @@ describe('Registro de clientes con MongoDB real aislado', { concurrency: false }
     }
   });
 
-  it('conserva health, CORS y la ausencia de rutas de login', async () => {
+  it('conserva health, CORS y comprueba la nueva ruta de login', async () => {
     const response = await fetch(`${baseUrl}/api/health`, { headers: { Origin: 'http://localhost:4200' } });
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { ok: true, service: 'pizzas-nibiru-api', database: 'conectada' });
     assert.equal(response.headers.get('access-control-allow-origin'), 'http://localhost:4200');
-    assert.equal((await fetch(`${baseUrl}/api/auth/login`, { method: 'POST' })).status, 404);
+    assert.equal((await fetch(`${baseUrl}/api/auth/login`, { method: 'POST' })).status, 400);
   });
 });

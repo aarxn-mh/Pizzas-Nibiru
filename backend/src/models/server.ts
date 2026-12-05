@@ -5,6 +5,9 @@ import { dbConnection } from '../database/config.js';
 import healthRoutes from '../routes/health.routes.js';
 import authRoutes from '../routes/auth.routes.js';
 import { UserModel } from './user.model.js';
+import { initializeJwt } from '../helpers/jwt.helper.js';
+import { initializeLogin } from '../controllers/auth.controller.js';
+import { loginIpLimit } from '../middlewares/login-rate-limit.middleware.js';
 
 export class Server {
   private readonly app: Application;
@@ -12,6 +15,7 @@ export class Server {
   private readonly origin: string;
 
   constructor() {
+    initializeJwt();
     const port = process.env.PORT?.trim();
     this.port = Number(port);
 
@@ -27,6 +31,12 @@ export class Server {
 
   private middlewares(): void {
     this.app.use(cors({ origin: this.origin }));
+    this.app.use(['/api/auth/login', '/api/auth/me'], (_request, response, next) => {
+      response.setHeader('Cache-Control', 'no-store');
+      next();
+    });
+    // También contar solicitudes cuyo JSON sea rechazado por el parser.
+    this.app.post('/api/auth/login', loginIpLimit);
     this.app.use(express.json());
   }
 
@@ -86,6 +96,7 @@ export class Server {
     try {
       // Esperar la creación del índice único, sin eliminar índices existentes.
       await UserModel.init();
+      await initializeLogin();
     } catch {
       throw new Error('No se pudo inicializar el modelo de usuarios y su índice de correo.');
     }
