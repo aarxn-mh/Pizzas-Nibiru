@@ -106,9 +106,9 @@ describe('Login, JWT y /me en MongoDB aislado', { concurrency: false }, () => {
   it('inicia sesión, normaliza email y emite únicamente claims mínimos con firma HS256', async () => {
     const result = await requestLogin({ email: ' CLIENTE@EXAMPLE.COM ', password });
     assert.equal(result.status, 200);
-    assert.deepEqual(Object.keys(result.data).sort(), ['expiresIn', 'ok', 'token', 'tokenType', 'user']);
+    assert.deepEqual(Object.keys(result.data).sort(), ['expiresIn', 'ok', 'token', 'user']);
     assert.equal(result.data.expiresIn, 1800);
-    assert.equal(result.data.tokenType, 'Bearer');
+    assert.equal(Object.hasOwn(result.data, 'tokenType'), false);
     assert.deepEqual(Object.keys(result.data.user).sort(), ['email', 'firstName', 'id', 'lastName', 'phone', 'role']);
     assert.equal(result.data.user.id, userId);
     const payload = jwt.verify(result.data.token, secret, { algorithms: ['HS256'], issuer, audience });

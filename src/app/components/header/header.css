@@ -47,3 +47,8 @@ nav a:hover { text-decoration: underline; }
   nav.is-open { flex-direction: column; }
   nav a { flex: none; font-size: 16px; }
 }
+.account { flex-direction: column; gap: 0; min-width: 0; padding-inline: 12px; }
+.account-name { display: block; max-width: 100%; font-size: 12px; line-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.logout { min-height: 44px; border: 0; background: transparent; color: inherit; font: inherit; font-size: 14px; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+.logout:hover { font-weight: 700; }
+.session-notice { font-size: 14px; line-height: 1.7; padding: 16px; background: #fff4e6; grid-column: 1 / -1; }

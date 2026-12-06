@@ -2,21 +2,30 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { vi } from 'vitest';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { environment } from '../../../environments/environment';
+import { AuthService } from '../../services/auth.service';
+import { authInterceptor } from '../../interceptors/auth.interceptor';
 import { routes } from '../../app.routes';
 import { CartService } from '../../services/cart';
 import { RegisterPage } from './register-page';
 
 describe('RegisterPage', () => {
+  let http: HttpTestingController;
   let component: RegisterPage;
   let fixture: ComponentFixture<RegisterPage>;
-  const validData = { firstName: 'Ana', lastName: 'Pérez', email: 'ana@example.com', phone: '+52 444 123 4567', password: 'ejemplo', confirmPassword: 'ejemplo' };
+  const validData = { firstName: 'Ana', lastName: 'Pérez', email: 'ana@example.com', phone: '+52 444 123 4567', password: 'demostracion', confirmPassword: 'demostracion' };
 
   beforeEach(async () => {
-    TestBed.configureTestingModule({ imports: [RegisterPage], providers: [provideRouter(routes)] });
+    TestBed.configureTestingModule({ imports: [RegisterPage], providers: [provideRouter(routes), provideHttpClient(withInterceptors([authInterceptor])), provideHttpClientTesting()] });
     fixture = TestBed.createComponent(RegisterPage);
     component = fixture.componentInstance;
+    http = TestBed.inject(HttpTestingController);
     await fixture.whenStable();
   });
+
+  afterEach(() => http.verify());
 
   function submit(): void {
     fixture.nativeElement.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -38,7 +47,7 @@ describe('RegisterPage', () => {
     expect(component.form.pristine).toBe(true);
     expect(component.form.untouched).toBe(true);
     expect(fixture.nativeElement.querySelector('.auth-error')).toBeNull();
-    expect(fixture.nativeElement.querySelector('.auth-notice').textContent).toContain('Conexión con el servidor pendiente');
+    expect(fixture.nativeElement.querySelector('.auth-notice')).toBeNull();
     for (const control of Object.values(component.form.controls)) {
       expect(control.hasError('required')).toBe(true);
     }
@@ -84,37 +93,52 @@ describe('RegisterPage', () => {
     expect(component.form.invalid).toBe(true);
   });
 
-  it('reports local validation only, preserves the route and cart, and does not store or log credentials', async () => {
-    const router = TestBed.inject(Router);
+  it('sends one real HTTP operation, prevents duplicate submissions and never stores or logs credentials', async () => {
     const cart = TestBed.inject(CartService);
     cart.addProduct('pizza-pepperoni', 2);
-    const before = cart.items();
-    const url = router.url;
-    const store = vi.spyOn(Storage.prototype, 'setItem');
+    const storage = vi.spyOn(Storage.prototype, 'setItem');
     const log = vi.spyOn(console, 'log');
-    const fetch = vi.spyOn(globalThis, 'fetch');
     try {
       component.form.setValue(validData);
-      expect(component.form.valid).toBe(true);
-      submit();
+      submit(); submit();
       await fixture.whenStable();
-      const message = fixture.nativeElement.querySelector('[role="status"]').textContent;
-      expect(message).toContain('superaron las validaciones locales');
-      expect(message).toContain('No se ha creado ninguna cuenta');
-      expect(router.url).toBe(url);
-      expect(cart.items()).toBe(before);
-      expect(store).not.toHaveBeenCalled();
-      expect(log).not.toHaveBeenCalled();
-      expect(fetch).not.toHaveBeenCalled();
-      expect(fixture.nativeElement.querySelector('[formControlName="role"]')).toBeNull();
-      enter('email', 'otro@example.com');
+      expect(component.submitting()).toBe(true);
+      expect((fixture.nativeElement.querySelector('.auth-submit') as HTMLButtonElement).disabled).toBe(true);
+      const request = http.expectOne(environment.apiUrl + '/auth/register');
+      expect(request.request.body).toEqual(validData);
+      request.flush({ ok: true, msg: 'Cliente registrado correctamente' }, { status: 201, statusText: 'Created' });
       await fixture.whenStable();
+      expect(TestBed.inject(Router).url).toBe('/login');
+      expect(TestBed.inject(AuthService).user()).toBeNull();
+      expect(cart.totalQuantity()).toBe(2);
+      expect(component.form.controls.password.value).toBe('');
+      expect(storage).not.toHaveBeenCalled(); expect(log).not.toHaveBeenCalled();
+      expect(component.submitting()).toBe(false);
+    } finally { storage.mockRestore(); log.mockRestore(); }
+  });
+
+  it('reports HTTP errors accessibly and permits correction without retrying automatically', async () => {
+    for (const status of [400, 401, 409, 413, 429, 500, 503]) {
+      component.form.setValue(validData); submit();
+      const request = http.expectOne(environment.apiUrl + '/auth/register');
+      request.flush({ ok: false, msg: 'internal-value-must-not-leak' }, { status, statusText: 'Error' });
+      await fixture.whenStable();
+      expect(component.submitting()).toBe(false);
+      const feedback = fixture.nativeElement.querySelector('.auth-feedback') as HTMLElement;
+      expect(feedback.getAttribute('role')).toBe('status');
+      expect(feedback.textContent?.length).toBeGreaterThan(0);
+      expect(feedback.textContent).not.toContain('internal-value-must-not-leak');
+      http.expectNone(() => true);
+      enter('email', 'other@example.com'); await fixture.whenStable();
       expect(component.feedback()).toBe('');
-    } finally {
-      store.mockRestore();
-      log.mockRestore();
-      fetch.mockRestore();
     }
+  });
+
+  it('cancels pending HTTP work when the component is destroyed', () => {
+    component.form.setValue(validData); submit();
+    const request = http.expectOne(environment.apiUrl + '/auth/register');
+    fixture.destroy();
+    expect(request.cancelled).toBe(true);
   });
 
   it('resets nonNullable controls to strings', () => {
@@ -144,11 +168,11 @@ describe('RegisterPage', () => {
     expect(component.form.hasError('passwordMismatch')).toBe(true);
   });
 
-  it('keeps required errors distinct and imposes no undefined password or phone policies', () => {
+  it('keeps required errors distinct, applies password policy and preserves unrestricted names and phone', () => {
     component.form.setValue({ ...validData, confirmPassword: '' });
     expect(component.form.controls.confirmPassword.hasError('required')).toBe(true);
     expect(component.form.hasError('passwordMismatch')).toBe(false);
-    component.form.setValue({ ...validData, firstName: '李', lastName: "O’Connor", phone: '123', password: 'x', confirmPassword: 'x' });
+    component.form.setValue({ ...validData, firstName: '李', lastName: "O’Connor", phone: '123', password: 'abcdefgh', confirmPassword: 'abcdefgh' });
     expect(component.form.valid).toBe(true);
   });
 

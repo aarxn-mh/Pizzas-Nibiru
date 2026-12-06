@@ -3,8 +3,7 @@
     <p class="auth-eyebrow">Pizzas Nibiru <span aria-hidden="true">✦</span></p>
     <h1 id="register-page-title">Crear una cuenta</h1>
     <p class="auth-intro">Registro de clientes de Pizzas Nibiru.</p>
-    <p class="auth-notice" id="register-page-notice">Conexión con el servidor pendiente. Este formulario solo valida los datos localmente.</p>
-    <form [formGroup]="form" (ngSubmit)="onSubmit()" novalidate aria-describedby="register-page-notice">
+    <form [formGroup]="form" (ngSubmit)="onSubmit()" novalidate [attr.aria-busy]="submitting()">
       <p class="auth-required">Todos los campos son obligatorios.</p>
       <div class="auth-fields">
         <div class="auth-field">
@@ -44,7 +43,7 @@
           <input id="register-page-password" type="password" autocomplete="new-password" formControlName="password" required
             [attr.aria-invalid]="showError('password')" [attr.aria-describedby]="(showError('password')) ? 'register-page-password-error' : null">
           @if (showError('password')) {
-            <p class="auth-error" id="register-page-password-error">Escribe tu contraseña.</p>
+            <p class="auth-error" id="register-page-password-error">{{ form.controls.password.hasError('required') ? 'Escribe tu contraseña.' : 'La contraseña debe tener entre 8 y 20 caracteres Unicode.' }}</p>
           }
         </div>
         <div class="auth-field">
@@ -58,7 +57,7 @@
           }
         </div>
       </div>
-      <button class="auth-submit" type="submit">Validar datos</button>
+      <button class="auth-submit" type="submit" [disabled]="submitting()">{{ submitting() ? 'Enviando...' : 'Crear cuenta' }}</button>
       <p class="auth-feedback" role="status" aria-live="polite" aria-atomic="true">{{ feedback() }}</p>
     </form>
     <p class="auth-switch">¿Ya tienes cuenta? <a routerLink="/login">Ir al inicio de sesión</a></p>

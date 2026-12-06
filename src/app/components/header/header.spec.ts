@@ -2,8 +2,32 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Header } from './header';
 import { CartService } from '../../services/cart';
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
+import { AuthService } from '../../services/auth.service';
+import { environment } from '../../../environments/environment';
 
 describe('Header', () => {
+  it('shows a long authenticated name and logs out locally without losing public navigation', async () => {
+    TestBed.configureTestingModule({ imports: [Header], providers: [provideRouter([{ path: 'home', component: Header }]), provideHttpClient(), provideHttpClientTesting()] });
+    const fixture = TestBed.createComponent(Header);
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('a.login')).toBeTruthy();
+    const auth = TestBed.inject(AuthService), http = TestBed.inject(HttpTestingController);
+    const name = 'Nombre muy largo '.repeat(10);
+    auth.login({ email: 'a@example.com', password: 'demo' }).subscribe();
+    http.expectOne(environment.apiUrl + '/auth/login').flush({ ok: true, token: 'a', expiresIn: 1800,
+      user: { id: 'a', firstName: name, lastName: 'Demo', email: 'a@example.com', phone: '123', role: 'CLIENT_ROLE' } });
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('.account-name').textContent).toBe(name);
+    expect(fixture.nativeElement.querySelector('a.login')).toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('nav a').length).toBe(4);
+    (fixture.nativeElement.querySelector('.logout') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    expect(auth.user()).toBeNull();
+    expect(fixture.nativeElement.querySelector('a.login')).toBeTruthy();
+    http.verify();
+  });
   it('reacts to additions, increments, decrements, removals and clearing', async () => {
     TestBed.configureTestingModule({ imports: [Header], providers: [provideRouter([])] });
     const fixture = TestBed.createComponent(Header);

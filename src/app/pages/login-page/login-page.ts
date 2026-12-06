@@ -1,7 +1,11 @@
-import { Component, ElementRef, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
+import { HttpErrorResponse } from '@angular/common/http';
+import { catchError, EMPTY, finalize, map, of, switchMap } from 'rxjs';
+import { AuthService, authErrorMessage } from '../../services/auth.service';
+import { normalizedEmail, trimmedRequired, unicodeLength } from '../../validators/auth.validators';
 
 @Component({
   standalone: true,
@@ -10,15 +14,24 @@ import { RouterLink } from '@angular/router';
   styleUrl: './login-page.css',
   templateUrl: './login-page.html',
 })
+
 export class LoginPage {
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly auth = inject(AuthService);
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
+  readonly submitting = signal(false);
   readonly form = new FormGroup({
-    email: new FormControl('', { nonNullable: true, validators: [Validators.required, Validators.email] }),
-    password: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
+    email: new FormControl('', { nonNullable: true, validators: [trimmedRequired, normalizedEmail] }),
+    password: new FormControl('', { nonNullable: true, validators: [Validators.required, unicodeLength(1, 128)] }),
   });
   readonly feedback = signal('');
 
   constructor() {
+    if (this.router.currentNavigation()?.extras.state?.['registrationSuccess'] === true ||
+        this.element.nativeElement.ownerDocument.defaultView?.history.state?.registrationSuccess === true) {
+      this.feedback.set('Cuenta creada correctamente. Ya puedes iniciar sesión.');
+    }
     // Un resultado anterior deja de aplicar cuando se editan los datos.
     this.form.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.feedback.set(''));
   }
@@ -29,14 +42,53 @@ export class LoginPage {
   }
 
   onSubmit(): void {
+    if (this.submitting()) return;
     this.form.markAllAsTouched();
+
     if (this.form.invalid) {
       this.feedback.set('Revisa los campos indicados. No se ha iniciado sesión.');
       const firstInvalid = Object.keys(this.form.controls).find(name => this.form.get(name)?.invalid);
       this.element.nativeElement.querySelector<HTMLInputElement>(`[formControlName="${firstInvalid}"]`)?.focus();
       return;
     }
-    // Aquí se delegará en AuthService cuando exista el servidor.
-    this.feedback.set('Los datos superaron las validaciones locales. No se ha iniciado sesión porque el servidor no está conectado.');
+
+    const data = this.form.getRawValue();
+    this.feedback.set('');
+    this.submitting.set(true);
+    this.form.disable({ emitEvent: false });
+    this.auth.login(data).pipe(
+      switchMap(() => {
+        const snapshot = this.auth.authenticationSnapshot();
+        if (!snapshot) return EMPTY;
+
+        return this.auth.getMe().pipe(
+          catchError((error: unknown) => {
+            
+            if (error instanceof HttpErrorResponse && error.status === 401) {
+              if (this.auth.authenticationSnapshot()) return EMPTY;
+              this.feedback.set('La sesión no pudo confirmarse. Vuelve a iniciar sesión.');
+              return EMPTY;
+            }
+
+            if (!this.auth.isCurrent(snapshot.generation)) return EMPTY;
+            this.auth.reportProfileUnavailable(snapshot.generation);
+            return of(null);
+          }),
+
+          map(() => snapshot.generation),
+        );
+      }),
+
+      finalize(() => { this.submitting.set(false); this.form.enable({ emitEvent: false }); }),
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
+      next: generation => {
+        if (this.auth.isCurrent(generation)) {
+          this.form.controls.password.reset('', { emitEvent: false });
+          void this.router.navigateByUrl('/home');
+        }
+      },
+      error: (error: unknown) => this.feedback.set(authErrorMessage(error)),
+    });
   }
 }

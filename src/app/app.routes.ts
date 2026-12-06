@@ -14,6 +14,6 @@ export const routes: Routes = [
     { path: 'producto/:id', component: ProductDetailPage },
     { path: 'carrito', component: CartPage },
     { path: 'login', component: LoginPage },
-    { path: 'registro', component: RegisterPage },
+    { path: 'register', component: RegisterPage },
     { path: '**', component: NotFoundPage }
 ];

@@ -1,14 +1,10 @@
-import { Component, ElementRef, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { AbstractControl, FormControl, FormGroup, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
-import { RouterLink } from '@angular/router';
-
-// Error del grupo: compara dos controles sin sobrescribir sus errores propios.
-function passwordsMatch(group: AbstractControl): ValidationErrors | null {
-  const password = group.get('password')?.value;
-  const confirmation = group.get('confirmPassword')?.value;
-  return password && confirmation && password !== confirmation ? { passwordMismatch: true } : null;
-}
+import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { Router, RouterLink } from '@angular/router';
+import { finalize } from 'rxjs';
+import { AuthService, authErrorMessage } from '../../services/auth.service';
+import { normalizedEmail, passwordsMatch, trimmedRequired, unicodeLength } from '../../validators/auth.validators';
 
 @Component({
   standalone: true,
@@ -17,14 +13,19 @@ function passwordsMatch(group: AbstractControl): ValidationErrors | null {
   styleUrl: './register-page.css',
   templateUrl: './register-page.html',
 })
+
 export class RegisterPage {
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly auth = inject(AuthService);
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
+  readonly submitting = signal(false);
   readonly form = new FormGroup({
-    firstName: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
-    lastName: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
-    email: new FormControl('', { nonNullable: true, validators: [Validators.required, Validators.email] }),
-    phone: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
-    password: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
+    firstName: new FormControl('', { nonNullable: true, validators: [trimmedRequired] }),
+    lastName: new FormControl('', { nonNullable: true, validators: [trimmedRequired] }),
+    email: new FormControl('', { nonNullable: true, validators: [trimmedRequired, normalizedEmail] }),
+    phone: new FormControl('', { nonNullable: true, validators: [trimmedRequired] }),
+    password: new FormControl('', { nonNullable: true, validators: [Validators.required, unicodeLength(8, 20)] }),
     confirmPassword: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
   }, { validators: passwordsMatch });
   readonly feedback = signal('');
@@ -44,7 +45,9 @@ export class RegisterPage {
   }
 
   onSubmit(): void {
+    if (this.submitting()) return;
     this.form.markAllAsTouched();
+    
     if (this.form.invalid) {
       this.feedback.set('Revisa los campos indicados. No se ha creado ninguna cuenta.');
       const firstInvalid = Object.keys(this.form.controls).find(name => this.form.get(name)?.invalid)
@@ -52,6 +55,20 @@ export class RegisterPage {
       this.element.nativeElement.querySelector<HTMLInputElement>(`[formControlName="${firstInvalid}"]`)?.focus();
       return;
     }
-    this.feedback.set('Los datos superaron las validaciones locales. No se ha creado ninguna cuenta porque el servidor no está conectado.');
+    
+    const data = this.form.getRawValue();
+    this.feedback.set('');
+    this.submitting.set(true);
+    this.form.disable({ emitEvent: false });
+    this.auth.register(data).pipe(
+      finalize(() => { this.submitting.set(false); this.form.enable({ emitEvent: false }); }),
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
+      next: () => {
+        this.form.reset({}, { emitEvent: false });
+        void this.router.navigateByUrl('/login', { state: { registrationSuccess: true } });
+      },
+      error: (error: unknown) => this.feedback.set(authErrorMessage(error)),
+    });
   }
 }

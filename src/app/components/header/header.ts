@@ -3,6 +3,7 @@ import { Component, inject, signal } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CartService } from '../../services/cart';
+import { AuthService } from '../../services/auth.service';
 
 @Component({
   selector: 'app-header',
@@ -13,6 +14,8 @@ import { CartService } from '../../services/cart';
 })
 export class Header {
   readonly cart = inject(CartService);
+  readonly auth = inject(AuthService);
+  private readonly router = inject(Router);
   readonly menuOpen = signal(false);
 
   constructor() {
@@ -28,5 +31,10 @@ export class Header {
   closeMenu(button?: HTMLButtonElement): void {
     this.menuOpen.set(false);
     button?.focus();
+  }
+
+  logout(): void {
+    this.auth.logout();
+    void this.router.navigateByUrl('/home');
   }
 }

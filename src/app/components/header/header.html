@@ -22,6 +22,16 @@
       <a routerLink="/home" fragment="destacados">Destacados</a>
     </nav>
     
-    <a class="login" routerLink="/login"><img src="/images/home/user.png" alt="" width="31" height="27">Iniciar sesión</a>
+    @if (auth.user(); as user) {
+      <div class="login account">
+        <span class="account-name" [title]="user.firstName">{{ user.firstName }}</span>
+        <button class="logout" type="button" (click)="logout()">Cerrar sesión</button>
+      </div>
+    } @else {
+      <a class="login" routerLink="/login"><img src="/images/home/user.png" alt="" width="31" height="27">Iniciar sesión</a>
+    }
   </div>
+  @if (auth.notice()) {
+    <p class="session-notice" role="status">{{ auth.notice() }}</p>
+  }
 </header>

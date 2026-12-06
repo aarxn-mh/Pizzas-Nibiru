@@ -2,21 +2,30 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { vi } from 'vitest';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { environment } from '../../../environments/environment';
+import { AuthService } from '../../services/auth.service';
+import { authInterceptor } from '../../interceptors/auth.interceptor';
 import { routes } from '../../app.routes';
 import { CartService } from '../../services/cart';
 import { LoginPage } from './login-page';
 
 describe('LoginPage', () => {
+  let http: HttpTestingController;
   let component: LoginPage;
   let fixture: ComponentFixture<LoginPage>;
-  const validData = { email: 'ana@example.com', password: 'ejemplo' };
+  const validData = { email: 'ana@example.com', password: 'demostracion' };
 
   beforeEach(async () => {
-    TestBed.configureTestingModule({ imports: [LoginPage], providers: [provideRouter(routes)] });
+    TestBed.configureTestingModule({ imports: [LoginPage], providers: [provideRouter(routes), provideHttpClient(withInterceptors([authInterceptor])), provideHttpClientTesting()] });
     fixture = TestBed.createComponent(LoginPage);
     component = fixture.componentInstance;
+    http = TestBed.inject(HttpTestingController);
     await fixture.whenStable();
   });
+
+  afterEach(() => http.verify());
 
   function submit(): void {
     fixture.nativeElement.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -38,7 +47,7 @@ describe('LoginPage', () => {
     expect(component.form.pristine).toBe(true);
     expect(component.form.untouched).toBe(true);
     expect(fixture.nativeElement.querySelector('.auth-error')).toBeNull();
-    expect(fixture.nativeElement.querySelector('.auth-notice').textContent).toContain('Conexión con el servidor pendiente');
+    expect(fixture.nativeElement.querySelector('.auth-notice')).toBeNull();
     for (const control of Object.values(component.form.controls)) {
       expect(control.hasError('required')).toBe(true);
     }
@@ -84,43 +93,78 @@ describe('LoginPage', () => {
     expect(component.form.invalid).toBe(true);
   });
 
-  it('reports local validation only, preserves the route and cart, and does not store or log credentials', async () => {
-    const router = TestBed.inject(Router);
+  it('sends one real HTTP operation, prevents duplicate submissions and never stores or logs credentials', async () => {
     const cart = TestBed.inject(CartService);
     cart.addProduct('pizza-pepperoni', 2);
-    const before = cart.items();
-    const url = router.url;
-    const store = vi.spyOn(Storage.prototype, 'setItem');
+    const storage = vi.spyOn(Storage.prototype, 'setItem');
     const log = vi.spyOn(console, 'log');
-    const fetch = vi.spyOn(globalThis, 'fetch');
     try {
       component.form.setValue(validData);
-      expect(component.form.valid).toBe(true);
-      submit();
+      submit(); submit();
       await fixture.whenStable();
-      const message = fixture.nativeElement.querySelector('[role="status"]').textContent;
-      expect(message).toContain('superaron las validaciones locales');
-      expect(message).toContain('No se ha iniciado sesión');
-      expect(router.url).toBe(url);
-      expect(cart.items()).toBe(before);
-      expect(store).not.toHaveBeenCalled();
-      expect(log).not.toHaveBeenCalled();
-      expect(fetch).not.toHaveBeenCalled();
-      expect(fixture.nativeElement.querySelector('[formControlName="role"]')).toBeNull();
-      enter('email', 'otro@example.com');
+      expect(component.submitting()).toBe(true);
+      expect((fixture.nativeElement.querySelector('.auth-submit') as HTMLButtonElement).disabled).toBe(true);
+      const user = { id: 'a', firstName: 'Ana', lastName: 'Demo', phone: '123', email: validData.email, role: 'CLIENT_ROLE' };
+      const request = http.expectOne(environment.apiUrl + '/auth/login');
+      expect(request.request.body).toEqual(validData);
+      request.flush({ ok: true, token: 'demo-token', expiresIn: 1800, user });
+      const profile = http.expectOne(environment.apiUrl + '/auth/me');
+      expect(profile.request.headers.get('Authorization')).toBe('Bearer demo-token');
+      profile.flush({ ok: true, user });
       await fixture.whenStable();
+      expect(TestBed.inject(AuthService).user()).toEqual(user);
+      expect(TestBed.inject(Router).url).toBe('/home');
+      expect(cart.totalQuantity()).toBe(0);
+      expect(storage).not.toHaveBeenCalled(); expect(log).not.toHaveBeenCalled();
+      expect(component.submitting()).toBe(false);
+    } finally { storage.mockRestore(); log.mockRestore(); }
+  });
+
+  it('reports HTTP errors accessibly and permits correction without retrying automatically', async () => {
+    for (const status of [400, 401, 409, 413, 429, 500, 503]) {
+      component.form.setValue(validData); submit();
+      const request = http.expectOne(environment.apiUrl + '/auth/login');
+      request.flush({ ok: false, msg: 'internal-value-must-not-leak' }, { status, statusText: 'Error' });
+      await fixture.whenStable();
+      expect(component.submitting()).toBe(false);
+      const feedback = fixture.nativeElement.querySelector('.auth-feedback') as HTMLElement;
+      expect(feedback.getAttribute('role')).toBe('status');
+      expect(feedback.textContent?.length).toBeGreaterThan(0);
+      expect(feedback.textContent).not.toContain('internal-value-must-not-leak');
+      http.expectNone(() => true);
+      enter('email', 'other@example.com'); await fixture.whenStable();
       expect(component.feedback()).toBe('');
-    } finally {
-      store.mockRestore();
-      log.mockRestore();
-      fetch.mockRestore();
     }
+  });
+
+  it('cancels pending HTTP work when the component is destroyed', () => {
+    component.form.setValue(validData); submit();
+    const request = http.expectOne(environment.apiUrl + '/auth/login');
+    fixture.destroy();
+    expect(request.cancelled).toBe(true);
   });
 
   it('resets nonNullable controls to strings', () => {
     component.form.setValue(validData);
     component.form.reset();
     for (const control of Object.values(component.form.controls)) expect(control.value).toBe('');
+  });
+
+  it('does not navigate after /me 401 but preserves a valid session and informs about /me 503', async () => {
+    const user = { id: 'a', firstName: 'Ana', lastName: 'Demo', email: validData.email, phone: '123', role: 'CLIENT_ROLE' };
+    component.form.setValue(validData); submit();
+    http.expectOne(environment.apiUrl + '/auth/login').flush({ ok: true, token: 'a', expiresIn: 1800, user });
+    http.expectOne(environment.apiUrl + '/auth/me').flush({}, { status: 401, statusText: 'Unauthorized' });
+    await fixture.whenStable();
+    expect(TestBed.inject(AuthService).isAuthenticated()).toBe(false);
+    expect(TestBed.inject(Router).url).not.toBe('/home');
+    component.form.setValue(validData); submit();
+    http.expectOne(environment.apiUrl + '/auth/login').flush({ ok: true, token: 'b', expiresIn: 1800, user });
+    http.expectOne(environment.apiUrl + '/auth/me').flush({}, { status: 503, statusText: 'Unavailable' });
+    await fixture.whenStable();
+    expect(TestBed.inject(AuthService).isAuthenticated()).toBe(true);
+    expect(TestBed.inject(AuthService).notice()).toContain('No se pudo actualizar');
+    expect(TestBed.inject(Router).url).toBe('/home');
   });
 
   it('navigates to the other form using its actual routerLink', async () => {
