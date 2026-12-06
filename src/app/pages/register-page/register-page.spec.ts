@@ -178,7 +178,7 @@ describe('RegisterPage', () => {
 
   it('navigates to the other form using its actual routerLink', async () => {
     const harness = await RouterTestingHarness.create();
-    await harness.navigateByUrl('/registro');
+    await harness.navigateByUrl('/register');
     (harness.routeNativeElement!.querySelector('.auth-switch a') as HTMLAnchorElement).click();
     await harness.fixture.whenStable();
     expect(TestBed.inject(Router).url).toBe('/login');

@@ -172,7 +172,36 @@ describe('LoginPage', () => {
     await harness.navigateByUrl('/login');
     (harness.routeNativeElement!.querySelector('.auth-switch a') as HTMLAnchorElement).click();
     await harness.fixture.whenStable();
-    expect(TestBed.inject(Router).url).toBe('/registro');
+    expect(TestBed.inject(Router).url).toBe('/register');
     expect(harness.routeNativeElement!.querySelector('h1')?.textContent).toBe('Crear una cuenta');
   });
+
+  for (const [query, destination] of [
+    ['?returnUrl=%2Fmi-cuenta', '/mi-cuenta'],
+    ['', '/home'],
+    ['?returnUrl=https%3A%2F%2Fevil.example', '/home'],
+    ['?returnUrl=%2F%2Fevil.example', '/home'],
+    ['?returnUrl=%2Fdesconocida', '/home'],
+    ['?returnUrl=%2Fmi-cuenta%3Fx%3D1', '/home'],
+    ['?returnUrl=%2Fmi-cuenta%23datos', '/home'],
+    ['?returnUrl=%2Fmi-cuenta&returnUrl=%2Fmi-cuenta', '/home'],
+    ['?returnUrl=%252Fmi-cuenta', '/home'],
+    ['?returnUrl=%2Fmi-cuenta%2F..%2Fhome', '/home'],
+  ]) {
+    it('restricts post-login return for ' + (query || 'no query'), async () => {
+      const harness = await RouterTestingHarness.create();
+      const login = await harness.navigateByUrl('/login' + query, LoginPage);
+      login.form.setValue(validData); login.onSubmit();
+      const user = { id: 'a', firstName: 'Ana', lastName: 'Demo', email: validData.email, phone: '123', role: 'CLIENT_ROLE' };
+      http.expectOne(environment.apiUrl + '/auth/login').flush({ ok: true, token: 'a', expiresIn: 1800, user });
+      http.expectOne(environment.apiUrl + '/auth/me').flush({ ok: true, user });
+      await harness.fixture.whenStable();
+      expect(TestBed.inject(Router).url).toBe(destination);
+      if (destination === '/mi-cuenta') {
+        http.expectOne(environment.apiUrl + '/auth/me').flush({ ok: true, user });
+        await harness.fixture.whenStable();
+        expect(harness.routeNativeElement!.querySelector('h1')!.textContent).toBe('Mi cuenta');
+      }
+    });
+  }
 });

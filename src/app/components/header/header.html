@@ -24,7 +24,7 @@
     
     @if (auth.user(); as user) {
       <div class="login account">
-        <span class="account-name" [title]="user.firstName">{{ user.firstName }}</span>
+        <a class="account-name" routerLink="/mi-cuenta" [title]="user.firstName" [attr.aria-label]="'Mi cuenta de ' + user.firstName">{{ user.firstName }}</a>
         <button class="logout" type="button" (click)="logout()">Cerrar sesión</button>
       </div>
     } @else {

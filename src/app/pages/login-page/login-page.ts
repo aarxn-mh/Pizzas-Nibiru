@@ -1,7 +1,7 @@
 import { Component, DestroyRef, ElementRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { catchError, EMPTY, finalize, map, of, switchMap } from 'rxjs';
 import { AuthService, authErrorMessage } from '../../services/auth.service';
@@ -19,6 +19,7 @@ export class LoginPage {
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   private readonly destroyRef = inject(DestroyRef);
   readonly submitting = signal(false);
   readonly form = new FormGroup({
@@ -85,7 +86,11 @@ export class LoginPage {
       next: generation => {
         if (this.auth.isCurrent(generation)) {
           this.form.controls.password.reset('', { emitEvent: false });
-          void this.router.navigateByUrl('/home');
+          // Una lista cerrada y un único valor evitan destinos externos o ambiguos.
+          const destinations = this.route.snapshot.queryParamMap.getAll('returnUrl');
+          const destination = destinations.length === 1 && destinations[0] === '/mi-cuenta'
+            ? '/mi-cuenta' : '/home';
+          void this.router.navigateByUrl(destination);
         }
       },
       error: (error: unknown) => this.feedback.set(authErrorMessage(error)),

@@ -20,6 +20,8 @@ describe('Header', () => {
       user: { id: 'a', firstName: name, lastName: 'Demo', email: 'a@example.com', phone: '123', role: 'CLIENT_ROLE' } });
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('.account-name').textContent).toBe(name);
+    expect(fixture.nativeElement.querySelector('.account-name').getAttribute('href')).toBe('/mi-cuenta');
+    expect(fixture.nativeElement.querySelector('.account-name').getAttribute('aria-label')).toBe('Mi cuenta de ' + name);
     expect(fixture.nativeElement.querySelector('a.login')).toBeNull();
     expect(fixture.nativeElement.querySelectorAll('nav a').length).toBe(4);
     (fixture.nativeElement.querySelector('.logout') as HTMLButtonElement).click();

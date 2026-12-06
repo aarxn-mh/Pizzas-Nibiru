@@ -1,0 +1,33 @@
+<div class="container profile-page">
+  <header class="page-heading">
+    <p class="eyebrow">Pizzas Nibiru <span aria-hidden="true">✦</span></p>
+    <h1>Mi cuenta</h1>
+    <p>Consulta la información personal de tu cuenta.</p>
+  </header>
+  @if (auth.user(); as user) {
+    <section class="profile-card" aria-labelledby="personal-title" [attr.aria-busy]="loading()">
+      <div class="card-heading">
+        <div>
+          <h2 id="personal-title">Información personal</h2>
+          <p class="full-name">{{ user.firstName }} {{ user.lastName }}</p>
+        </div>
+        <span class="account-type">{{ accountType() }}</span>
+      </div>
+      <div role="status" aria-live="polite">
+        @if (loading()) { <p class="notice">Consultando la información de tu cuenta…</p> }
+        @if (error()) {
+          <p class="notice error">{{ error() }}</p>
+          <p class="last-known">Se muestra la última información disponible; no se pudo confirmar su actualización.</p>
+        }
+      </div>
+      <dl>
+        <div><dt>Nombre</dt><dd>{{ user.firstName }}</dd></div>
+        <div><dt>Apellidos</dt><dd>{{ user.lastName }}</dd></div>
+        <div><dt>Correo electrónico</dt><dd>{{ user.email }}</dd></div>
+        <div><dt>Teléfono</dt><dd>{{ user.phone }}</dd></div>
+        <div><dt>Tipo de cuenta</dt><dd>{{ accountType() }}</dd></div>
+      </dl>
+      <button type="button" (click)="refresh()" [disabled]="loading()">Volver a consultar</button>
+    </section>
+  }
+</div>

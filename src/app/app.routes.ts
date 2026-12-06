@@ -6,6 +6,8 @@ import { MenuPage } from './pages/menu-page/menu-page';
 import { NotFoundPage } from './pages/not-found-page/not-found-page';
 import { ProductDetailPage } from './pages/product-detail-page/product-detail-page';
 import { RegisterPage } from './pages/register-page/register-page';
+import { ProfilePage } from './pages/profile-page/profile-page';
+import { authGuard } from './guards/auth-guard';
 
 export const routes: Routes = [
     { path: '', redirectTo: 'home', pathMatch: 'full' },
@@ -15,5 +17,6 @@ export const routes: Routes = [
     { path: 'carrito', component: CartPage },
     { path: 'login', component: LoginPage },
     { path: 'register', component: RegisterPage },
+    { path: 'mi-cuenta', component: ProfilePage, canActivate: [authGuard] },
     { path: '**', component: NotFoundPage }
 ];
