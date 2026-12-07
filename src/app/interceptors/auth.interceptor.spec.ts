@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpClient, HttpParams, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { AuthService } from '../services/auth.service';
 import { environment } from '../../environments/environment';
@@ -19,6 +19,43 @@ describe('authInterceptor', () => {
     http = TestBed.inject(HttpTestingController); client = TestBed.inject(HttpClient); auth = TestBed.inject(AuthService);
   });
   afterEach(() => http.verify());
+  
+  it('authenticates only the exact administrative methods and valid ObjectId routes', () => {
+    login(); const list = api + '/admin/categories', item = list + '/' + 'a'.repeat(24);
+    for (const [method, url] of [['GET', list], ['POST', list], ['GET', item], ['PATCH', item], ['DELETE', item]]) {
+      client.request(method!, url!).subscribe(); const request = http.expectOne(url!);
+      expect(request.request.headers.get('Authorization')).toBe('Bearer a'); request.flush({});
+    }
+    for (const active of ['true', 'false']) {
+      client.get(list, { params: new HttpParams().set('active', active) }).subscribe();
+      const request = http.expectOne(list + '?active=' + active); expect(request.request.headers.get('Authorization')).toBe('Bearer a'); request.flush({});
+    }
+  });
+
+  it('rejects manipulated category paths, queries, methods and public destinations', () => {
+    login(); const list = api + '/admin/categories', item = list + '/' + 'a'.repeat(24);
+    for (const url of [api + '/categories', api + '/categories/' + 'a'.repeat(24), list + '-fake', list + '/',
+      list + '/pizza', list + '/' + 'g'.repeat(24), item + '/extra', item + '?active=true', item + '#x',
+      list + '?active=true&active=false', list + '?active=true&active=true', list + '?search=x', list + '?active[]=true',
+      list + '?active=TRUE', list + '?active=', api + '/admin/x/../categories', api + '/admin/%63ategories',
+      list + '/%61' + 'a'.repeat(23), 'https://evil.example/api/admin/categories', 'http://localhost.evil.example/api/admin/categories']) {
+      client.get(url).subscribe(); const request = http.expectOne(url); expect(request.request.headers.has('Authorization')).toBe(false); request.flush({});
+    }
+    for (const [method, url] of [['PUT', list], ['DELETE', list], ['PATCH', list], ['POST', item], ['POST', list + '?active=true']]) {
+      client.request(method!, url!).subscribe(); const request = http.expectOne(url!); expect(request.request.headers.has('Authorization')).toBe(false); request.flush({});
+    }
+    client.get(list, { params: new HttpParams().set('active', 'true').append('active', 'false') }).subscribe();
+    const request = http.expectOne(list + '?active=true&active=false'); expect(request.request.headers.has('Authorization')).toBe(false); request.flush({});
+  });
+
+  it('administrative 403 preserves the session; only current administrative 401 invalidates it', () => {
+    login(); const url = api + '/admin/categories';
+    client.get(url).subscribe({ error: () => {} }); http.expectOne(url).flush({}, { status: 403, statusText: 'Forbidden' }); expect(auth.user()).not.toBeNull();
+    client.get(url).subscribe({ error: () => {} }); const old = http.expectOne(url); login('replacement');
+    old.flush({}, { status: 401, statusText: 'Unauthorized' }); expect(auth.authenticationSnapshot()!.token).toBe('replacement');
+    client.get(url).subscribe({ error: () => {} }); http.expectOne(url).flush({}, { status: 401, statusText: 'Unauthorized' }); expect(auth.user()).toBeNull();
+  });
+  
   it('handles the first request without circular injection and authenticates /me', () => {
     login(); auth.getMe().subscribe(); const req = http.expectOne(api + '/auth/me');
     expect(req.request.headers.get('Authorization')).toBe('Bearer a'); req.flush({ ok: true, user });

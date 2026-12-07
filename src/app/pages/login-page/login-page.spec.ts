@@ -187,6 +187,10 @@ describe('LoginPage', () => {
     ['?returnUrl=%2Fmi-cuenta&returnUrl=%2Fmi-cuenta', '/home'],
     ['?returnUrl=%252Fmi-cuenta', '/home'],
     ['?returnUrl=%2Fmi-cuenta%2F..%2Fhome', '/home'],
+    ['?returnUrl=%2Fadmin%2Fcategorias%23datos', '/home'],
+    ['?returnUrl=%2Fadmin%2Fcategorias%3Fx%3D1', '/home'],
+    ['?returnUrl=%2Fadmin%2Fcategorias&returnUrl=%2Fadmin%2Fcategorias', '/home'],
+    ['?returnUrl=%252Fadmin%252Fcategorias', '/home'],
   ]) {
     it('restricts post-login return for ' + (query || 'no query'), async () => {
       const harness = await RouterTestingHarness.create();
@@ -214,6 +218,22 @@ describe('LoginPage', () => {
     const reentry = TestBed.createComponent(LoginPage); await reentry.whenStable();
     expect(reentry.componentInstance.feedback()).toBe('');
     expect(TestBed.inject(Router).url).toBe('/login?returnUrl=%2Fmi-cuenta');
+  });
+
+  for (const role of ['ADMIN_ROLE', 'CLIENT_ROLE']) it('returns to the administrative route only when /me confirms ' + role, async () => {
+    const harness = await RouterTestingHarness.create();
+    const login = await harness.navigateByUrl('/login?returnUrl=%2Fadmin%2Fcategorias', LoginPage);
+    login.form.setValue(validData); login.onSubmit();
+    const user = { id: 'a'.repeat(24), firstName: 'Ana', lastName: 'Demo', email: validData.email, phone: '123', role };
+    http.expectOne(environment.apiUrl + '/auth/login').flush({ ok: true, token: 'demo', expiresIn: 1800, user });
+    http.expectOne(environment.apiUrl + '/auth/me').flush({ ok: true, user });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    http.expectOne(environment.apiUrl + '/auth/me').flush({ ok: true, user });
+    await harness.fixture.whenStable();
+    if (role === 'ADMIN_ROLE') {
+      http.expectOne(environment.apiUrl + '/admin/categories').flush({ ok: true, categories: [] }); await harness.fixture.whenStable();
+      expect(TestBed.inject(Router).url).toBe('/admin/categorias');
+    } else expect(TestBed.inject(Router).url).toBe('/home');
   });
   it('preserves the separate registration confirmation', async () => {
     const harness = await RouterTestingHarness.create();

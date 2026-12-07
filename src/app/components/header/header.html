@@ -20,6 +20,9 @@
       <a routerLink="/menu" routerLinkActive="active" ariaCurrentWhenActive="page">Menú</a>
       <a routerLink="/home" fragment="categorias">Categorías</a>
       <a routerLink="/home" fragment="destacados">Destacados</a>
+      @if (auth.role() === 'ADMIN_ROLE') {
+        <a class="admin-link" routerLink="/admin/categorias" routerLinkActive="active" ariaCurrentWhenActive="page">Administración</a>
+      }
     </nav>
     
     @if (auth.user(); as user) {

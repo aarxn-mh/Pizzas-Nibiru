@@ -8,6 +8,8 @@ import { ProductDetailPage } from './pages/product-detail-page/product-detail-pa
 import { RegisterPage } from './pages/register-page/register-page';
 import { ProfilePage } from './pages/profile-page/profile-page';
 import { authGuard } from './guards/auth-guard';
+import { adminGuard } from './guards/admin-guard';
+import { AdminCategoriesPage } from './pages/admin-categories-page/admin-categories-page';
 
 export const routes: Routes = [
     { path: '', redirectTo: 'home', pathMatch: 'full' },
@@ -18,5 +20,6 @@ export const routes: Routes = [
     { path: 'login', component: LoginPage },
     { path: 'register', component: RegisterPage },
     { path: 'mi-cuenta', component: ProfilePage, canActivate: [authGuard] },
+    { path: 'admin/categorias', component: AdminCategoriesPage, canActivate: [adminGuard] },
     { path: '**', component: NotFoundPage }
 ];

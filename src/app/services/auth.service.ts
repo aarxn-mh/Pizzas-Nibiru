@@ -54,6 +54,7 @@ export class AuthService {
   readonly user = computed(() => this.session()?.user ?? null);
   readonly isAuthenticated = computed(() => this.session() !== null);
   readonly role = computed(() => this.user()?.role ?? null);
+  readonly authenticationGeneration = computed(() => this.session()?.generation ?? null);
 
   constructor() {
     const check = () => this.expireIfNeeded();
@@ -263,6 +264,10 @@ export class AuthService {
 
   reportProfileUnavailable(generation: number): void {
     if (this.isCurrent(generation)) this.noticeState.set('Sesión iniciada. No se pudo actualizar la información del usuario. Inténtalo más tarde.');
+  }
+
+  reportAdminUnavailable(generation: number): void {
+    if (this.isCurrent(generation)) this.noticeState.set('No fue posible verificar los permisos administrativos. Inténtalo nuevamente.');
   }
 
   logout(): void {

@@ -12,13 +12,24 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
 
   try {
     const api = new URL(environment.apiUrl, document.baseURI);
-    const destination = new URL(req.url, document.baseURI);
+    const destination = new URL(req.urlWithParams, document.baseURI);
     
     const me = `${api.pathname.replace(/\/$/, '')}/auth/me`;
+    const categories = `${api.pathname.replace(/\/$/, '')}/admin/categories`;
+    const query = [...destination.searchParams.entries()];
+    const listQuery = query.length === 0 || (query.length === 1 && query[0]![0] === 'active' && ['true', 'false'].includes(query[0]![1]));
+    const adminList = destination.pathname === categories &&
+      ((req.method === 'GET' && listQuery) || (req.method === 'POST' && query.length === 0));
+    const suffix = destination.pathname.slice(categories.length + 1);
+    const adminItem = destination.pathname.startsWith(categories + '/') && /^[a-f\d]{24}$/i.test(suffix) &&
+      ['GET', 'PATCH', 'DELETE'].includes(req.method) && query.length === 0;
+    // Comparar también la ruta escrita evita que URL normalice segmentos .. antes de autorizar.
+    const writtenPath = req.url.split(/[?#]/, 1)[0]!.replace(/^[a-z][a-z\d+.-]*:\/\/[^/]+/i, '');
+    const unmodifiedPath = !writtenPath.includes('\\') && !/%|(?:^|\/)\.{1,2}(?:\/|$)/.test(writtenPath);
     const protectedOperation = (destination.pathname === me && ['GET', 'PATCH'].includes(req.method)) ||
       (req.method === 'PATCH' && [me + '/email', me + '/password'].includes(destination.pathname));
     allowed = ['http:', 'https:'].includes(destination.protocol) && !destination.username && !destination.password &&
-      destination.origin === api.origin && protectedOperation;
+      destination.origin === api.origin && !destination.hash && unmodifiedPath && (protectedOperation || adminList || adminItem);
   } catch { /* Una URL ajena o inválida no recibe nuestras credenciales. */ }
   
   if (!allowed || req.headers.has('Authorization')) return next(req);

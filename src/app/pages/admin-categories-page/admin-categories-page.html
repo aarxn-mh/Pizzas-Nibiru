@@ -1,1 +1,111 @@
-<p>admin-categories-page works!</p>
+<section class="admin-page container" aria-labelledby="admin-title">
+  <div class="heading">
+    <div><p class="eyebrow">Pizzas Nibiru · Administración</p><h1 id="admin-title">Administración de categorías</h1>
+      <p>Organiza las categorías del menú y controla su visibilidad pública.</p></div>
+    @if (hasAccess()) {
+      <button class="new-category" type="button" (click)="create()" [disabled]="!canChooseAction()">Nueva categoría</button>
+    }
+  </div>
+
+  @if (feedback()) { <p class="notice success" role="status">{{ feedback() }}</p> }
+  @if (hasAccess()) {
+    <div class="toolbar">
+      <div class="filters" role="group" aria-label="Filtrar por estado">
+        <button type="button" (click)="selectFilter('all')" [attr.aria-pressed]="filter() === 'all'" [disabled]="busy()">Todas</button>
+        <button type="button" (click)="selectFilter('active')" [attr.aria-pressed]="filter() === 'active'" [disabled]="busy()">Activas</button>
+        <button type="button" (click)="selectFilter('inactive')" [attr.aria-pressed]="filter() === 'inactive'" [disabled]="busy()">Inactivas</button>
+      </div>
+      <button class="secondary refresh-list" type="button" (click)="refresh()" [disabled]="busy()">Comprobar listado</button>
+    </div>
+
+    @if (writeError()) { <p class="notice error write-error" role="alert">{{ writeError() }}</p> }
+    @if (uncertain()) { <p class="notice" role="status">El envío no se repetirá automáticamente. Usa «Comprobar listado» para revisar el resultado.</p> }
+    @if (editLoading()) { <p role="status">Consultando los datos actuales de la categoría…</p> }
+    @if (saving()) { <p class="pending" role="status">Guardando la operación. Espera la respuesta del servidor…</p> }
+
+    @if (confirmation(); as category) {
+      <section class="confirmation panel" aria-labelledby="deactivate-title">
+        <h2 id="deactivate-title">¿Desactivar «{{ category.name }}»?</h2>
+        <p>Dejará de aparecer en las consultas públicas. El documento se conservará y podrás reactivarlo.</p>
+        <div class="actions">
+          <button class="confirm-deactivate" type="button" (click)="confirmDeactivate()" [disabled]="busy() || uncertain()">Confirmar desactivación</button>
+          <button class="secondary cancel-confirmation" type="button" (click)="cancel()" [disabled]="busy()">Cancelar</button>
+        </div>
+      </section>
+    }
+
+    <div class="workspace" [class.has-editor]="editor() !== 'none'">
+      <section class="panel catalogue" aria-labelledby="list-title" [attr.aria-busy]="loading()">
+        <h2 id="list-title">{{ filter() === 'all' ? 'Todas las categorías' : filter() === 'active' ? 'Categorías activas' : 'Categorías inactivas' }}</h2>
+        @if (loading()) {
+          <p class="list-loading" role="status">Cargando categorías…</p>
+        } @else if (listError()) {
+          <p class="notice error list-error" role="alert">{{ listError() }}</p>
+          <p>El listado no pudo actualizarse. Puedes comprobarlo nuevamente sin repetir la escritura.</p>
+        } @else {
+          <p class="count">{{ loadedCount() }} categorías en este listado.</p>
+          <ul class="category-list">
+            @for (category of categories(); track category.id) {
+              <li><article class="category-row">
+                <img [src]="category.image" alt="" width="80" height="80">
+                <div class="copy"><h3>{{ category.name }}</h3><p>{{ category.description }}</p>
+                  <span class="state" [class.inactive]="!category.active">{{ category.active ? 'Activa' : 'Inactiva' }}</span></div>
+                <div class="row-actions">
+                  <button class="secondary edit-category" type="button" (click)="edit(category)" [disabled]="!canChooseAction()" [attr.aria-label]="'Editar ' + category.name">Editar</button>
+                  @if (category.active) {
+                    <button class="secondary deactivate-category" type="button" (click)="askDeactivate(category)" [disabled]="!canChooseAction()" [attr.aria-label]="'Desactivar ' + category.name">Desactivar</button>
+                  } @else {
+                    <button class="reactivate-category" type="button" (click)="reactivate(category)" [disabled]="!canChooseAction()" [attr.aria-label]="'Reactivar ' + category.name">Reactivar</button>
+                  }
+                </div>
+              </article></li>
+            } @empty {
+              <li class="empty" role="status">No hay categorías para el filtro seleccionado.</li>
+            }
+          </ul>
+        }
+      </section>
+
+      @if (editor() !== 'none') {
+        <section class="panel editor" aria-labelledby="editor-title">
+          <h2 id="editor-title">{{ editor() === 'create' ? 'Nueva categoría' : 'Editar categoría' }}</h2>
+          <p>Nombre, descripción e imagen son obligatorios.</p>
+          <form [formGroup]="form" (ngSubmit)="save()" novalidate [attr.aria-busy]="saving()">
+            <div class="field"><label for="category-name">Nombre</label>
+              <input id="category-name" formControlName="name" autocomplete="off" [attr.aria-invalid]="fieldInvalid('name')" [attr.aria-describedby]="fieldInvalid('name') ? 'name-error' : null">
+              @if (fieldInvalid('name')) { <p class="field-error" id="name-error">Escribe un nombre que no esté vacío.</p> }
+            </div>
+            <div class="field"><label for="category-description">Descripción</label>
+              <textarea id="category-description" formControlName="description" rows="4" [attr.aria-invalid]="fieldInvalid('description')" [attr.aria-describedby]="fieldInvalid('description') ? 'description-error' : null"></textarea>
+              @if (fieldInvalid('description')) { <p class="field-error" id="description-error">Escribe una descripción que no esté vacía.</p> }
+            </div>
+            <fieldset class="image-field" id="category-image" tabindex="-1" [attr.aria-describedby]="fieldInvalid('image') ? 'image-error' : 'image-note'">
+              <legend>Imagen</legend>
+              <p id="image-note">Selecciona una de las seis imágenes disponibles. No se admiten archivos o URLs adicionales.</p>
+              <div class="image-options">
+                @for (option of imageOptions; track option.value) {
+                  <label class="image-option"><input type="radio" formControlName="image" [value]="option.value">
+                    <img [src]="option.value" alt="" width="100" height="72"><span>{{ option.label }}</span></label>
+                }
+              </div>
+              @if (fieldInvalid('image')) { <p class="field-error" id="image-error">Selecciona una imagen permitida.</p> }
+            </fieldset>
+            @if (form.controls.image.valid) { <img class="preview" [src]="preview()" alt="Vista previa de la imagen seleccionada" width="238" height="160"> }
+            <label class="checkbox"><input type="checkbox" formControlName="active"> Categoría activa y visible públicamente</label>
+            <div class="actions">
+              <button class="save-category" type="submit" [disabled]="busy() || uncertain()">{{ saving() ? 'Guardando…' : 'Guardar categoría' }}</button>
+              <button class="secondary cancel-editor" type="button" (click)="cancel()" [disabled]="busy()">Cancelar</button>
+            </div>
+          </form>
+        </section>
+      }
+    </div>
+  } @else if (blocked() && auth.user()) {
+    <div class="panel blocked" role="status"><h2>Acceso administrativo bloqueado</h2><p>{{ permissionError() }}</p>
+      <button class="check-permissions" type="button" (click)="checkPermissions()" [disabled]="checkingPermissions()">{{ checkingPermissions() ? 'Comprobando permisos…' : 'Comprobar permisos' }}</button>
+      <a routerLink="/home">Volver al inicio</a>
+    </div>
+  } @else {
+    <p role="status">Saliendo del área administrativa…</p>
+  }
+</section>

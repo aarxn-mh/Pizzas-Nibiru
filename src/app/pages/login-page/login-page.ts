@@ -40,10 +40,12 @@ export class LoginPage {
           window?.history.replaceState(remaining, '');
         }
       });
+
     } else if (this.router.currentNavigation()?.extras.state?.['registrationSuccess'] === true ||
         this.element.nativeElement.ownerDocument.defaultView?.history.state?.registrationSuccess === true) {
       this.feedback.set('Cuenta creada correctamente. Ya puedes iniciar sesión.');
     }
+    
     // Un resultado anterior deja de aplicar cuando se editan los datos.
     this.form.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.feedback.set(''));
   }
@@ -99,8 +101,8 @@ export class LoginPage {
           this.form.controls.password.reset('', { emitEvent: false });
           // Una lista cerrada y un único valor evitan destinos externos o ambiguos.
           const destinations = this.route.snapshot.queryParamMap.getAll('returnUrl');
-          const destination = destinations.length === 1 && destinations[0] === '/mi-cuenta'
-            ? '/mi-cuenta' : '/home';
+          const destination = destinations.length === 1 && ['/mi-cuenta', '/admin/categorias'].includes(destinations[0]!)
+            ? destinations[0]! : '/home';
           void this.router.navigateByUrl(destination);
         }
       },
