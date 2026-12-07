@@ -35,6 +35,7 @@ export class Server {
       response.setHeader('Cache-Control', 'no-store');
       next();
     });
+    
     // También contar solicitudes cuyo JSON sea rechazado por el parser.
     this.app.post('/api/auth/login', loginIpLimit);
     this.app.use(express.json());

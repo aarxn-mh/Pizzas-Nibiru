@@ -15,3 +15,9 @@ export interface LoginResponse { ok: true; token: string; expiresIn: number; use
 export interface RegisterResponse { ok: true; msg: string; }
 export interface MeResponse { ok: true; user: AuthUser; }
 export interface ApiErrorResponse { ok: false; msg: string; }
+
+export interface UpdateProfileRequest {
+  firstName?: string;
+  lastName?: string;
+  phone?: string;
+}

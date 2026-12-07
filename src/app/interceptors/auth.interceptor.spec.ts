@@ -67,4 +67,36 @@ describe('authInterceptor', () => {
       expect(auth.isAuthenticated()).toBe(true);
     }
   });
+
+  it('attaches JWT to PATCH only on the exact allowed origin and path', () => {
+    login();
+    client.patch(api + '/auth/me', { phone: '1' }).subscribe();
+    const request = http.expectOne(api + '/auth/me');
+    expect(request.request.headers.get('Authorization')).toBe('Bearer a'); request.flush({});
+    for (const url of [api + '/auth/login', api + '/auth/register', api + '/health', api + '/auth/me-extra',
+      api + '/auth/me/extra', 'https://evil.example/api/auth/me', 'http://localhost.evil.example/api/auth/me']) {
+      client.patch(url, {}).subscribe();
+      const req = http.expectOne(url); expect(req.request.headers.has('Authorization')).toBe(false); req.flush({});
+    }
+    for (const method of ['POST', 'PUT', 'DELETE', 'OPTIONS']) {
+      client.request(method, api + '/auth/me').subscribe();
+      const req = http.expectOne(api + '/auth/me'); expect(req.request.headers.has('Authorization')).toBe(false); req.flush({});
+    }
+  });
+  it('handles matching PATCH 401 but ignores old 401 and temporary PATCH failures', () => {
+    login(); auth.updateMe({ phone: '1' }).subscribe();
+    http.expectOne(api + '/auth/me').flush({}, { status: 401, statusText: 'Unauthorized' });
+    expect(auth.user()).toBeNull();
+    login(); auth.updateMe({ phone: '1' }).subscribe();
+    const old = http.expectOne(api + '/auth/me');
+    login('new'); old.flush({}, { status: 401, statusText: 'Unauthorized' });
+    expect(auth.authenticationSnapshot()!.token).toBe('new');
+    for (const status of [400, 413, 429, 500, 503, 0]) {
+      auth.updateMe({ phone: '1' }).subscribe({ error: () => {} });
+      const req = http.expectOne(api + '/auth/me');
+      if (status === 0) req.error(new ProgressEvent('error'));
+      else req.flush({}, { status, statusText: 'Error' });
+      expect(auth.authenticationSnapshot()!.token).toBe('new');
+    }
+  });
 });

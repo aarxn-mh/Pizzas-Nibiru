@@ -320,4 +320,223 @@ describe('Login, JWT y /me en MongoDB aislado', { concurrency: false }, () => {
     } finally { await mongoose.connect(uri); }
     assert.equal((await requestLogin()).status, 200);
   });
+
+  async function patchMe(body, token = generateJWT(userId), options = {}) {
+    const response = await fetch(`${baseUrl}/api/auth/me`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...options,
+    });
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const data = await response.json();
+    const serialized = JSON.stringify(data);
+    for (const sensitive of [password, reusableHash, secret.toString('base64'), token, 'private-patch-error']) {
+      if (sensitive) assert.ok(!serialized.includes(sensitive), 'No debe filtrar información sensible.');
+    }
+    if (response.status === 200) {
+      assert.deepEqual(Object.keys(data).sort(), ['ok', 'user']);
+      assert.equal(data.ok, true);
+      assert.deepEqual(Object.keys(data.user).sort(), ['email', 'firstName', 'id', 'lastName', 'phone', 'role']);
+    } else {
+      assert.deepEqual(Object.keys(data).sort(), ['msg', 'ok']);
+      assert.equal(data.ok, false);
+      assert.equal(typeof data.msg, 'string');
+    }
+    return { status: response.status, data, response };
+  }
+  const stored = id => UserModel.collection.findOne({ _id: new mongoose.Types.ObjectId(id) });
+
+  for (const role of ['CLIENT_ROLE', 'ADMIN_ROLE']) {
+    it('PATCH actualiza los tres datos propios y conserva los campos internos para ' + role, async () => {
+      await UserModel.updateOne({ _id: userId }, { $set: { role } });
+      const before = await stored(userId), count = await UserModel.countDocuments();
+      const token = (await requestLogin()).data.token;
+      const claims = jwt.decode(token);
+      const changes = { firstName: '  Carlos 🔭  ', lastName: ' García López ', phone: ' +52 teléfono libre ' };
+      const result = await patchMe(changes, token);
+      assert.equal(result.status, 200);
+      const after = await stored(userId);
+      assert.deepEqual(after, { ...before, firstName: 'Carlos 🔭', lastName: 'García López', phone: '+52 teléfono libre' });
+      assert.equal(await UserModel.countDocuments(), count);
+      assert.deepEqual(result.data.user, { id: userId, firstName: after.firstName, lastName: after.lastName,
+        phone: after.phone, email: before.email, role });
+      const profile = await me(token);
+      assert.equal(profile.status, 200);
+      assert.deepEqual(profile.data, result.data);
+      assert.deepEqual(jwt.decode(token), claims);
+    });
+  }
+
+  for (const changes of [{ firstName: 'Nombre parcial' }, { lastName: 'Apellido parcial' },
+    { phone: 'Teléfono sin formato obligatorio' }, { firstName: 'Dos', phone: 'Campos' }]) {
+    it('PATCH admite actualización parcial ' + Object.keys(changes).join(', '), async () => {
+      const before = await stored(userId);
+      assert.equal((await patchMe(changes)).status, 200);
+      assert.deepEqual(await stored(userId), { ...before, ...changes });
+    });
+  }
+
+  it('PATCH responde 200 cuando los valores ya son los existentes', async () => {
+    const before = await stored(userId);
+    assert.equal((await patchMe({ firstName: before.firstName, lastName: before.lastName, phone: before.phone })).status, 200);
+    assert.deepEqual(await stored(userId), before);
+  });
+
+  for (const [name, body] of [
+    ['ausente', undefined], ['vacío', {}], ['null', null], ['arreglo', []], ['cadena', 'dato'], ['número raíz', 42],
+    ...['firstName', 'lastName', 'phone'].flatMap(field =>
+      [null, 42, false, {}, [], '', ' \t\n '].map(value => [field + ' inválido ' + JSON.stringify(value), { [field]: value }])),
+  ]) {
+    it('PATCH rechaza cuerpo o valor ' + name + ' sin persistir cambios', async () => {
+      const before = await stored(userId), count = await UserModel.countDocuments();
+      assert.equal((await patchMe(body)).status, 400);
+      assert.deepEqual(await stored(userId), before);
+      assert.equal(await UserModel.countDocuments(), count);
+    });
+  }
+
+  for (const field of ['id', '_id', 'email', 'password', 'passwordHash', 'confirmPassword', 'role', 'active',
+    'createdAt', '__v', 'unknown', '$set', '$unset', 'firstName.value', 'firstName ', '__proto__', 'constructor']) {
+    it('PATCH rechaza campo prohibido ' + field + ' incluso mezclado con campos válidos', async () => {
+      const before = await stored(userId);
+      const body = { firstName: 'No debe guardarse', [field]: field === 'active' ? false : 'valor prohibido' };
+      assert.equal((await patchMe(body)).status, 400);
+      assert.deepEqual(await stored(userId), before);
+    });
+  }
+
+  it('PATCH rechaza JSON mal formado y cuerpos demasiado grandes con no-store', async () => {
+    const before = await stored(userId);
+    assert.equal((await patchMe({}, undefined, { body: '{"firstName":' })).status, 400);
+    assert.equal((await patchMe({ firstName: 'a'.repeat(110 * 1024) })).status, 413);
+    assert.deepEqual(await stored(userId), before);
+  });
+
+  it('PATCH rechaza JWT ausente, inválido, modificado o expirado', async () => {
+    const before = await stored(userId);
+    const now = Math.floor(Date.now() / 1000);
+    const parts = signed().split('.');
+    parts[1] = Buffer.from(JSON.stringify({ sub: new mongoose.Types.ObjectId().toString() })).toString('base64url');
+    for (const token of [null, 'a.b.c', signed({}, {}, randomBytes(32)),
+      parts.join('.'), signed({ iat: now - 1801, exp: now - 1 })]) {
+      const result = await patchMe({ firstName: 'No autorizado' }, token);
+      assert.equal(result.status, 401);
+      assert.equal(result.response.headers.get('www-authenticate'), 'Bearer');
+    }
+    assert.deepEqual(await stored(userId), before);
+  });
+
+  it('PATCH no permite seleccionar otra cuenta por body, query ni params', async () => {
+    const other = await UserModel.create({ firstName: 'Otra', lastName: 'Cuenta', email: randomUUID() + '@example.com',
+      phone: '1', passwordHash: reusableHash });
+    const otherBefore = await stored(other.id);
+    for (const field of ['id', '_id']) {
+      assert.equal((await patchMe({ firstName: 'Intruso', [field]: other.id })).status, 400);
+    }
+    const response = await fetch(`${baseUrl}/api/auth/me?id=${other.id}&_id=${other.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${generateJWT(userId)}` },
+      body: JSON.stringify({ firstName: 'Solo mi cuenta' }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).user.id, userId);
+    assert.equal((await stored(userId)).firstName, 'Solo mi cuenta');
+    assert.equal((await fetch(`${baseUrl}/api/auth/me/${other.id}`, { method: 'PATCH' })).status, 404);
+    assert.deepEqual(await stored(other.id), otherBefore);
+  });
+
+  for (const action of ['desactivar', 'eliminar']) {
+    it('PATCH rechaza una cuenta que se acaba de ' + action + ' después de emitir JWT', async () => {
+      const temporary = await UserModel.create({ firstName: 'Temporal', lastName: 'Cuenta', phone: '1',
+        email: randomUUID() + '@example.com', passwordHash: reusableHash });
+      const token = generateJWT(temporary.id);
+      if (action === 'desactivar') await UserModel.updateOne({ _id: temporary.id }, { active: false });
+      else await UserModel.deleteOne({ _id: temporary.id });
+      const count = await UserModel.countDocuments();
+      assert.equal((await patchMe({ firstName: 'No permitido' }, token)).status, 401);
+      assert.equal(await UserModel.countDocuments(), count);
+    });
+
+    it('PATCH cubre la carrera: ' + action + ' entre validateJWT y la escritura real', async () => {
+      const temporary = await UserModel.create({ firstName: 'Carrera', lastName: 'Cuenta', phone: '1',
+        email: randomUUID() + '@example.com', passwordHash: reusableHash });
+      const original = UserModel.findOneAndUpdate;
+      let called = false;
+      const update = mock.method(UserModel, 'findOneAndUpdate', function(filter, changes, options) {
+        called = true;
+        assert.deepEqual(filter, { _id: temporary.id, active: true });
+        assert.deepEqual(changes, { $set: { firstName: 'No permitido' } });
+        assert.deepEqual(options, { returnDocument: 'after', runValidators: true, upsert: false });
+        return { select: async projection => {
+          if (action === 'desactivar') await UserModel.updateOne({ _id: temporary.id }, { active: false });
+          else await UserModel.deleteOne({ _id: temporary.id });
+          return original.call(UserModel, filter, changes, options).select(projection);
+        } };
+      });
+      try {
+        const result = await patchMe({ firstName: 'No permitido' }, generateJWT(temporary.id));
+        assert.equal(result.status, 401);
+        assert.equal(result.response.headers.get('www-authenticate'), 'Bearer');
+        assert.equal(called, true);
+      } finally { update.mock.restore(); }
+      const document = await stored(temporary.id);
+      if (action === 'desactivar') { assert.equal(document.active, false); assert.equal(document.firstName, 'Carrera'); }
+      else assert.equal(document, null);
+    });
+  }
+
+  it('PATCH ejecuta realmente los validadores de actualización de Mongoose', async () => {
+    const before = await stored(userId);
+    const original = UserModel.findOneAndUpdate;
+    const update = mock.method(UserModel, 'findOneAndUpdate', function(filter, changes, options) {
+      // Inyectar una violación del esquema después de la validación HTTP.
+      return original.call(UserModel, filter, { $set: { ...changes.$set, firstName: '' } }, options);
+    });
+    try {
+      assert.equal((await patchMe({ firstName: 'Válido' })).status, 400);
+    } finally { update.mock.restore(); }
+    assert.deepEqual(await stored(userId), before);
+  });
+
+  for (const [name, error, status] of [
+    ['fallo de red MongoDB', new mongoose.mongo.MongoNetworkError('private-patch-error'), 503],
+    ['selección de servidor MongoDB', new mongoose.mongo.MongoServerSelectionError('private-patch-error', {}), 503],
+    ['fallo inesperado', new Error('private-patch-error'), 500],
+  ]) {
+    it('PATCH maneja ' + name + ' sin filtrar detalles ni modificar datos', async () => {
+      const before = await stored(userId);
+      const update = mock.method(UserModel, 'findOneAndUpdate', () => ({ select() { throw error; } }));
+      try {
+        assert.equal((await patchMe({ firstName: 'No guardar' })).status, status);
+      } finally { update.mock.restore(); }
+      assert.deepEqual(await stored(userId), before);
+    });
+  }
+
+  it('PATCH responde 503 ante una desconexión real de MongoDB y se recupera', async () => {
+    const token = generateJWT(userId);
+    await mongoose.disconnect();
+    try {
+      assert.equal((await patchMe({ phone: 'Sin conexión' }, token)).status, 503);
+    } finally { await mongoose.connect(uri); }
+    assert.equal((await patchMe({ phone: 'Conexión recuperada' }, token)).status, 200);
+    assert.equal((await me(token)).status, 200);
+  });
+
+  it('PATCH está permitido por CORS y conserva GET /health', async () => {
+    const response = await fetch(`${baseUrl}/api/auth/me`, {
+      method: 'OPTIONS', headers: { Origin: 'http://localhost:4200',
+        'Access-Control-Request-Method': 'PATCH', 'Access-Control-Request-Headers': 'authorization,content-type' },
+    });
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get('access-control-allow-origin'), 'http://localhost:4200');
+    assert.ok(response.headers.get('access-control-allow-methods').split(',').includes('PATCH'));
+    assert.match(response.headers.get('access-control-allow-headers'), /authorization/i);
+    const updated = await patchMe({ phone: 'Prueba CORS' }, undefined, { headers: {
+      Origin: 'http://localhost:4200', 'Content-Type': 'application/json', Authorization: `Bearer ${generateJWT(userId)}`,
+    } });
+    assert.equal(updated.status, 200);
+    assert.equal(updated.response.headers.get('access-control-allow-origin'), 'http://localhost:4200');
+    assert.equal((await fetch(`${baseUrl}/api/health`)).status, 200);
+  });
 });

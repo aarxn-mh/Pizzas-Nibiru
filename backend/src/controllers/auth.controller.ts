@@ -4,7 +4,7 @@ import * as argon2 from 'argon2';
 import { isValidEmail, UserModel } from '../models/user.model.js';
 import { randomBytes } from 'node:crypto';
 import { generateJWT, jwtLifetime } from '../helpers/jwt.helper.js';
-import type { AuthLocals } from '../interfaces/auth.interface.js';
+import type { AuthLocals, AuthUser } from '../interfaces/auth.interface.js';
 
 let dummyHash: Promise<string> | undefined;
 export async function initializeLogin(): Promise<void> {
@@ -72,11 +72,14 @@ export async function login(
         role: user.role 
       },
     });
+
   } catch (error: unknown) {
     const unavailable = mongoose.connection.readyState !== 1 ||
       error instanceof mongoose.mongo.MongoNetworkError || error instanceof mongoose.mongo.MongoServerSelectionError;
+    
     response.status(unavailable ? 503 : 500).json({
-      ok: false, msg: unavailable ? 'Servicio temporalmente no disponible.' : 'Error interno del servidor.',
+      ok: false, 
+      msg: unavailable ? 'Servicio temporalmente no disponible.' : 'Error interno del servidor.',
     });
   }
 }
@@ -96,6 +99,94 @@ export function getMe(_request: Request, response: Response<unknown, AuthLocals>
     ok: true, 
     user: response.locals.authUser 
   });
+}
+
+const profileFields = ['firstName', 'lastName', 'phone'] as const;
+type ProfileChanges = Partial<Pick<AuthUser, typeof profileFields[number]>>;
+
+function validateProfileChanges(body: unknown): ProfileChanges | string {
+  if (!isObject(body)) return 'El cuerpo debe ser un objeto JSON.';
+  
+  const keys = Object.keys(body);
+  if (keys.length === 0) return 'Debes proporcionar al menos un dato personal.';
+  if (keys.some(key => !profileFields.some(field => field === key))) {
+    return 'La solicitud contiene campos no permitidos.';
+  }
+
+  const changes: ProfileChanges = {};
+  for (const field of profileFields) {
+    if (!Object.hasOwn(body, field)) continue;
+    
+    const value = body[field];
+    if (typeof value !== 'string') return 'Los datos personales deben ser cadenas de texto.';
+    
+    const trimmed = value.trim();
+    if (!trimmed) return 'Los datos personales no pueden estar vacíos.';
+    changes[field] = trimmed;
+  }
+  return changes;
+}
+
+export async function updateMe(
+  request: Request<Record<string, string>, unknown, unknown>,
+  response: Response<unknown, AuthLocals>,): Promise<void> {
+
+  response.setHeader('Cache-Control', 'no-store');
+
+  const unauthorized = () => {
+    response.setHeader('WWW-Authenticate', 'Bearer');
+    response.status(401).json({ 
+      ok: false, 
+      msg: 'Autenticación requerida o token no válido.' });
+  };
+
+  const authenticatedId = response.locals.authUser?.id;
+  if (!authenticatedId) { unauthorized(); return; }
+
+  const changes = validateProfileChanges(request.body);
+  if (typeof changes === 'string') {
+    response.status(400).json({
+      ok: false, 
+      msg: changes });
+    return;
+  }
+  if (mongoose.connection.readyState !== 1) {
+    response.status(503).json({ 
+      ok: false, 
+      msg: 'Servicio temporalmente no disponible.' });
+    return;
+  }
+
+  try {
+    // Volver a comprobar active en la escritura cubre cambios posteriores al middleware.
+    const user = await UserModel.findOneAndUpdate(
+      { _id: authenticatedId, active: true },
+      { $set: changes },
+      { returnDocument: 'after', runValidators: true, upsert: false },
+    ).select('firstName lastName email phone role');
+
+    if (!user) { unauthorized(); return; }
+    response.status(200).json({
+      ok: true,
+      user: {
+        id: user.id, firstName: user.firstName, lastName: user.lastName,
+        email: user.email, phone: user.phone, role: user.role,
+      },
+    });
+
+  } catch (error: unknown) {
+    if (error instanceof mongoose.Error.ValidationError) {
+      response.status(400).json({ ok: false, msg: 'Los datos personales no son válidos.' });
+      return;
+    }
+
+    const unavailable = mongoose.connection.readyState !== 1 ||
+      error instanceof mongoose.mongo.MongoNetworkError || error instanceof mongoose.mongo.MongoServerSelectionError;
+    response.status(unavailable ? 503 : 500).json({
+      ok: false, 
+      msg: unavailable ? 'Servicio temporalmente no disponible.' : 'Error interno del servidor.',
+    });
+  }
 }
 
 function validateRegistration(body: unknown): RegistrationData | string {

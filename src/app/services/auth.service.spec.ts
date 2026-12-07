@@ -128,4 +128,114 @@ describe('AuthService', () => {
     vi.advanceTimersByTime(2000); pending.flush(response({ expiresIn: 1 }));
     expect(status).toBe(502); expect(auth.user()).toBeNull();
   });
+
+  it('PATCH is deferred, sends only normalized allowed fields and preserves the session and cart', () => {
+    login();
+    const cart = TestBed.inject(CartService); cart.addProduct('pizza-pepperoni', 2);
+    const before = auth.authenticationSnapshot()!;
+    const input = { firstName: ' Nueva ', lastName: ' Persona ', phone: ' libre ' };
+    const operation = auth.updateMe(input);
+    http.expectNone(api + '/auth/me');
+    input.firstName = ' Cambio al suscribir ';
+    operation.subscribe();
+    const req = http.expectOne(api + '/auth/me');
+    expect(req.request.method).toBe('PATCH');
+    expect(req.request.body).toEqual({ firstName: 'Cambio al suscribir', lastName: 'Persona', phone: 'libre' });
+    expect(auth.user()).toEqual(user);
+    req.flush({ ok: true, user: { ...user, firstName: 'Confirmada' } });
+    expect(auth.user()!.firstName).toBe('Confirmada');
+    expect(auth.authenticationSnapshot()).toEqual({ ...before, user: { ...user, firstName: 'Confirmada' } });
+    expect(cart.totalQuantity()).toBe(2);
+  });
+  it('PATCH accepts partial updates and rejects empty or unexpected runtime fields without HTTP', () => {
+    login();
+    for (const input of [{}, { phone: ' ' }, { phone: 42 }, { firstName: null }, { email: 'x' }, { phone: '1', id: 'b' }]) {
+      let status = 0;
+      auth.updateMe(input as never).subscribe({ error: error => status = error.status });
+      expect(status).toBe(400); http.expectNone(api + '/auth/me');
+    }
+    auth.updateMe({ phone: ' 456 ' }).subscribe();
+    const request = http.expectOne(api + '/auth/me');
+    expect(request.request.body).toEqual({ phone: '456' });
+    request.flush({ ok: true, user: { ...user, phone: '456' } });
+    expect(auth.user()!.phone).toBe('456');
+  });
+  it('PATCH validates responses before accepting public user data', () => {
+    login();
+    for (const value of [null, {}, { ok: false, user }, { ok: true, user: { ...user, id: 'b' } },
+      { ok: true, user: { firstName: 'Incomplete' } }, { ok: true, user: { ...user, role: 'ADMIN' } }]) {
+      let status = 0;
+      auth.updateMe({ phone: '456' }).subscribe({ error: error => status = error.status });
+      http.expectOne(api + '/auth/me').flush(value);
+      expect(status).toBe(502); expect(auth.user()).toEqual(user);
+    }
+  });
+  it('blocks competing writes and reads until the current PATCH finishes', () => {
+    login(); auth.updateMe({ phone: '1' }).subscribe();
+    const pending = http.expectOne(api + '/auth/me');
+    for (const operation of [auth.updateMe({ phone: '2' }), auth.getMe()]) {
+      let status = 0; operation.subscribe({ error: error => status = error.status });
+      expect(status).toBe(409); http.expectNone(api + '/auth/me');
+    }
+    pending.flush({ ok: true, user });
+    auth.getMe().subscribe(); http.expectOne(api + '/auth/me').flush({ ok: true, user });
+  });
+  it('discards a GET started before PATCH even when its response arrives after the save', () => {
+    login(); let oldEmitted = false;
+    auth.getMe().subscribe(() => oldEmitted = true);
+    const old = http.expectOne(api + '/auth/me');
+    auth.updateMe({ firstName: 'Guardada' }).subscribe();
+    http.expectOne(api + '/auth/me').flush({ ok: true, user: { ...user, firstName: 'Guardada' } });
+    old.flush({ ok: true, user });
+    expect(oldEmitted).toBe(false); expect(auth.user()!.firstName).toBe('Guardada');
+  });
+  it('invalidates previous reads while a write is pending and after failed writes too', () => {
+    login();
+    auth.getMe().subscribe(() => { throw Error('Stale read emitted'); });
+    const old = http.expectOne(api + '/auth/me');
+    auth.updateMe({ phone: '1' }).subscribe({ error: () => {} });
+    const write = http.expectOne(api + '/auth/me');
+    old.flush({ ok: true, user: { ...user, firstName: 'Vieja' } });
+    write.flush({}, { status: 503, statusText: 'Unavailable' });
+    expect(auth.user()).toEqual(user);
+    auth.getMe().subscribe(); http.expectOne(api + '/auth/me').flush({ ok: true, user });
+  });
+  for (const finish of ['response', 'cancel', 'error']) {
+    it('an old PATCH ' + finish + ' cannot release a newer session write lock or emit success', () => {
+      login(); let emitted = false;
+      const sub = auth.updateMe({ firstName: 'Vieja' }).subscribe({ next: () => emitted = true, error: () => {} });
+      const old = http.expectOne(api + '/auth/me');
+      auth.logout(); login({ token: 'new-token' });
+      auth.updateMe({ firstName: 'Nueva' }).subscribe();
+      const current = http.expectOne(api + '/auth/me');
+      if (finish === 'cancel') sub.unsubscribe();
+      else if (finish === 'error') old.flush({}, { status: 503, statusText: 'Unavailable' });
+      else old.flush({ ok: true, user: { ...user, firstName: 'Vieja' } });
+      let status = 0;
+      auth.updateMe({ phone: 'competing' }).subscribe({ error: error => status = error.status });
+      expect(status).toBe(409); expect(emitted).toBe(false);
+      current.flush({ ok: true, user: { ...user, firstName: 'Nueva' } });
+      expect(auth.user()!.firstName).toBe('Nueva');
+    });
+  }
+  it('cancellation releases its own lock and a subsequent GET reconciles server information', () => {
+    login();
+    const sub = auth.updateMe({ phone: '1' }).subscribe();
+    const pending = http.expectOne(api + '/auth/me'); sub.unsubscribe();
+    expect(pending.cancelled).toBe(true);
+    auth.getMe().subscribe();
+    http.expectOne(api + '/auth/me').flush({ ok: true, user: { ...user, phone: '1' } });
+    expect(auth.user()!.phone).toBe('1');
+  });
+  it('rejects unauthenticated PATCH and discards updates after effective expiration', () => {
+    let status = 0;
+    auth.updateMe({ phone: '1' }).subscribe({ error: error => status = error.status });
+    expect(status).toBe(401); http.expectNone(api + '/auth/me');
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    login({ expiresIn: 1 }); let emitted = false;
+    auth.updateMe({ phone: '1' }).subscribe(() => emitted = true);
+    const pending = http.expectOne(api + '/auth/me');
+    vi.advanceTimersByTime(1001); pending.flush({ ok: true, user });
+    expect(auth.user()).toBeNull(); expect(emitted).toBe(false);
+  });
 });

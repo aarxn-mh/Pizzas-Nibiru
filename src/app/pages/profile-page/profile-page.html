@@ -2,32 +2,70 @@
   <header class="page-heading">
     <p class="eyebrow">Pizzas Nibiru <span aria-hidden="true">✦</span></p>
     <h1>Mi cuenta</h1>
-    <p>Consulta la información personal de tu cuenta.</p>
+    <p>Consulta y actualiza tu nombre, apellidos y teléfono.</p>
   </header>
   @if (auth.user(); as user) {
-    <section class="profile-card" aria-labelledby="personal-title" [attr.aria-busy]="loading()">
+    <section class="profile-card" aria-labelledby="personal-title" [attr.aria-busy]="loading() || submitting()">
       <div class="card-heading">
         <div>
-          <h2 id="personal-title">Información personal</h2>
+          <h2 id="personal-title">{{ editing() ? 'Editar información personal' : 'Información personal' }}</h2>
           <p class="full-name">{{ user.firstName }} {{ user.lastName }}</p>
         </div>
         <span class="account-type">{{ accountType() }}</span>
       </div>
-      <div role="status" aria-live="polite">
+      <div role="status" aria-live="polite" aria-atomic="true">
         @if (loading()) { <p class="notice">Consultando la información de tu cuenta…</p> }
+        @if (submitting()) { <p class="notice">Guardando los cambios…</p> }
+        @if (feedback()) { <p class="notice success">{{ feedback() }}</p> }
         @if (error()) {
           <p class="notice error">{{ error() }}</p>
-          <p class="last-known">Se muestra la última información disponible; no se pudo confirmar su actualización.</p>
+          @if (!editing()) {
+            <p class="last-known">Se muestra la última información disponible; no se pudo confirmar su actualización.</p>
+          }
         }
       </div>
-      <dl>
-        <div><dt>Nombre</dt><dd>{{ user.firstName }}</dd></div>
-        <div><dt>Apellidos</dt><dd>{{ user.lastName }}</dd></div>
-        <div><dt>Correo electrónico</dt><dd>{{ user.email }}</dd></div>
-        <div><dt>Teléfono</dt><dd>{{ user.phone }}</dd></div>
-        <div><dt>Tipo de cuenta</dt><dd>{{ accountType() }}</dd></div>
-      </dl>
-      <button type="button" (click)="refresh()" [disabled]="loading()">Volver a consultar</button>
+      @if (editing()) {
+        <form class="profile-form" [formGroup]="form" (ngSubmit)="save()" novalidate [attr.aria-busy]="submitting()">
+          <p class="form-note">Los tres campos son obligatorios. El correo y el tipo de cuenta no se modifican aquí.</p>
+          <div class="profile-fields">
+            <div>
+              <label for="profile-firstName">Nombre</label>
+              <input id="profile-firstName" type="text" autocomplete="given-name" formControlName="firstName" required [attr.aria-invalid]="showError('firstName')" [attr.aria-describedby]="showError('firstName') ? 'profile-firstName-error' : null">
+              @if (showError('firstName')) { <p id="profile-firstName-error" class="field-error">Escribe tu nombre.</p> }
+            </div>
+            <div>
+              <label for="profile-lastName">Apellidos</label>
+              <input id="profile-lastName" type="text" autocomplete="family-name" formControlName="lastName" required [attr.aria-invalid]="showError('lastName')" [attr.aria-describedby]="showError('lastName') ? 'profile-lastName-error' : null">
+              @if (showError('lastName')) { <p id="profile-lastName-error" class="field-error">Escribe tus apellidos.</p> }
+            </div>
+            <div>
+              <label for="profile-phone">Teléfono</label>
+              <input id="profile-phone" type="tel" autocomplete="tel" formControlName="phone" required [attr.aria-invalid]="showError('phone')" [attr.aria-describedby]="showError('phone') ? 'profile-phone-error' : null">
+              @if (showError('phone')) { <p id="profile-phone-error" class="field-error">Escribe tu teléfono.</p> }
+            </div>
+          </div>
+          <dl class="readonly-fields">
+            <div><dt>Correo electrónico</dt><dd>{{ user.email }}</dd></div>
+            <div><dt>Tipo de cuenta</dt><dd>{{ accountType() }}</dd></div>
+          </dl>
+          <div class="actions">
+            <button class="save-button" type="submit" [disabled]="submitting()">{{ submitting() ? 'Guardando…' : 'Guardar cambios' }}</button>
+            <button class="secondary cancel-button" type="button" (click)="cancelEditing()" [disabled]="submitting()">Cancelar</button>
+          </div>
+        </form>
+      } @else {
+        <dl>
+          <div><dt>Nombre</dt><dd>{{ user.firstName }}</dd></div>
+          <div><dt>Apellidos</dt><dd>{{ user.lastName }}</dd></div>
+          <div><dt>Correo electrónico</dt><dd>{{ user.email }}</dd></div>
+          <div><dt>Teléfono</dt><dd>{{ user.phone }}</dd></div>
+          <div><dt>Tipo de cuenta</dt><dd>{{ accountType() }}</dd></div>
+        </dl>
+        <div class="actions">
+          <button class="refresh-button" type="button" (click)="refresh()" [disabled]="loading() || submitting()">Volver a consultar</button>
+          <button class="secondary edit-button" type="button" (click)="startEditing()" [disabled]="loading() || submitting()">Editar información</button>
+        </div>
+      }
     </section>
   }
 </div>

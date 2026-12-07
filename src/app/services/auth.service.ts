@@ -1,9 +1,9 @@
 import { DOCUMENT } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
-import { defer, EMPTY, map, mergeMap, Observable, of, throwError } from 'rxjs';
+import { catchError, defer, EMPTY, finalize, map, mergeMap, Observable, of, throwError } from 'rxjs';
 import { environment } from '../../environments/environment';
-import { AuthUser, LoginRequest, LoginResponse, MeResponse, RegisterRequest, RegisterResponse } from '../interfaces/auth.interface';
+import { AuthUser, LoginRequest, LoginResponse, MeResponse, RegisterRequest, RegisterResponse, UpdateProfileRequest } from '../interfaces/auth.interface';
 import { CartService } from './cart';
 
 interface Session {
@@ -44,6 +44,8 @@ export class AuthService {
   private readonly session = this.sessionState.asReadonly();
   private generation = 0;
   private loginAttempt = 0;
+  private profileRevision = 0;
+  private profileWrite: { generation: number; revision: number } | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   readonly user = computed(() => this.session()?.user ?? null);
   readonly isAuthenticated = computed(() => this.session() !== null);
@@ -60,6 +62,7 @@ export class AuthService {
       clearTimeout(this.timer);
       ++this.loginAttempt;
       ++this.generation;
+      this.resetProfileOperations();
       window?.removeEventListener('focus', check);
       this.document.removeEventListener('visibilitychange', check);
     });
@@ -99,6 +102,7 @@ export class AuthService {
         if (!previous || previous.user.id !== user.id) this.cart.clear();
         
         const session: Session = Object.freeze({ token: value['token'], user, expiresAt, generation: ++this.generation });
+        this.resetProfileOperations();
         this.sessionState.set(session);
         this.noticeState.set('');
         this.schedule(session);
@@ -113,20 +117,76 @@ export class AuthService {
       const snapshot = this.authenticationSnapshot();
       
       if (!snapshot) return throwError(() => new HttpErrorResponse({ status: 401 }));
+      if (this.profileWrite) return throwError(() => new HttpErrorResponse({ status: 409, statusText: 'Actualización de perfil pendiente' }));
+      const revision = this.profileRevision;
       
       return this.http.get<unknown>(`${environment.apiUrl}/auth/me`).pipe(mergeMap(value => {
-        if (!this.isCurrent(snapshot.generation)) return EMPTY;
-        
-        if (!object(value) || value['ok'] !== true) throw invalidResponse();
-        
-        const user = publicUser(value['user']);
-        
-        if (user.id !== snapshot.user.id) throw invalidResponse();
-        this.sessionState.set(Object.freeze({ ...snapshot, user }));
-        this.noticeState.set('');
-        return of({ ok: true as const, user });
+        if (!this.isCurrent(snapshot.generation) || revision !== this.profileRevision) return EMPTY;
+        return of(this.acceptProfile(value, snapshot));
       }));
     });
+  }
+
+  updateMe(input: UpdateProfileRequest): Observable<MeResponse> {
+    return defer(() => {
+      const snapshot = this.authenticationSnapshot();
+      if (!snapshot) return throwError(() => new HttpErrorResponse({ status: 401 }));
+      if (this.profileWrite) return throwError(() => new HttpErrorResponse({ status: 409, statusText: 'Actualización de perfil pendiente' }));
+      
+      const fields = ['firstName', 'lastName', 'phone'] as const;
+      if (!object(input) || Object.keys(input).length === 0 ||
+          Object.keys(input).some(key => !fields.some(field => field === key))) {
+        return throwError(() => new HttpErrorResponse({ status: 400 }));
+      }
+      
+      const body: UpdateProfileRequest = {};
+      for (const field of fields) {
+        if (!Object.hasOwn(input, field)) continue;
+        const value = input[field];
+        
+        if (typeof value !== 'string' || !value.trim()) return throwError(() => new HttpErrorResponse({ status: 400 }));
+        body[field] = value.trim();
+      }
+
+      // El bloqueo pertenece a esta operación, no solamente a una sesión.
+      const operation = { generation: snapshot.generation, revision: ++this.profileRevision };
+      this.profileWrite = operation;
+      return this.http.patch<unknown>(`${environment.apiUrl}/auth/me`, body).pipe(
+        mergeMap(value => {
+          if (!this.isCurrent(operation.generation) || this.profileWrite !== operation ||
+              this.profileRevision !== operation.revision) return EMPTY;
+          return of(this.acceptProfile(value, snapshot));
+        }),
+        catchError((error: unknown) => {
+          if (!this.isCurrent(operation.generation) || this.profileWrite !== operation) return EMPTY;
+          return throwError(() => error);
+        }),
+        finalize(() => {
+          if (this.profileWrite === operation) {
+            this.profileWrite = null;
+            ++this.profileRevision;
+          }
+        }),
+      );
+    });
+  }
+
+  private acceptProfile(value: unknown, snapshot: Session): MeResponse {
+    if (!object(value) || value['ok'] !== true) throw invalidResponse();
+    
+    const user = publicUser(value['user']);
+    
+    if (user.id !== snapshot.user.id) throw invalidResponse();
+    this.sessionState.update(current => current?.generation === snapshot.generation
+      ? Object.freeze({ ...current, user }) : current);
+    this.noticeState.set('');
+    
+    return { ok: true, user };
+  }
+
+  private resetProfileOperations(): void {
+    ++this.profileRevision;
+    this.profileWrite = null;
   }
 
   authenticationSnapshot(): Session | null {
@@ -151,6 +211,7 @@ export class AuthService {
     this.timer = undefined;
     ++this.loginAttempt;
     ++this.generation;
+    this.resetProfileOperations();
     if (this.session()) this.cart.clear();
     this.sessionState.set(null);
     this.noticeState.set('');
