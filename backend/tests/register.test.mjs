@@ -68,22 +68,28 @@ describe('Registro de clientes con MongoDB real aislado', { concurrency: false }
     assert.deepEqual(result.data, { ok: true, msg: 'Cliente registrado correctamente' });
     const publicUser = await UserModel.findOne({ email });
     assert.equal(publicUser.passwordHash, undefined);
+    assert.equal(publicUser.tokenVersion, undefined);
     const raw = await UserModel.collection.findOne({ email });
     assert.equal(raw.firstName, 'Ana');
     assert.equal(raw.lastName, 'Pérez');
     assert.equal(raw.phone, '123');
     assert.equal(raw.role, 'CLIENT_ROLE');
     assert.equal(raw.active, true);
+    assert.equal(raw.tokenVersion, 0);
+    assert.equal(Object.hasOwn(raw, 'tokenVersion'), true);
     assert.equal(Object.hasOwn(raw, 'createdAt'), false);
     assert.ok(!Object.hasOwn(raw, 'password') && !Object.hasOwn(raw, 'confirmPassword'));
     assert.ok(raw.passwordHash.startsWith('$argon2id$v=19$m=19456,t=2,p=1$'));
     assert.equal(await argon2.verify(raw.passwordHash, demoPassword), true);
     assert.equal(await argon2.verify(raw.passwordHash, demoPassword.trim()), false);
     assert.equal(await argon2.verify(raw.passwordHash, 'Contraseña incorrecta de prueba'), false);
-    const selected = await UserModel.findOne({ email }).select('+passwordHash');
+    const selected = await UserModel.findOne({ email }).select('+passwordHash +tokenVersion');
     assert.equal(typeof selected.passwordHash, 'string');
     assert.ok(!Object.hasOwn(selected.toJSON(), 'passwordHash'));
     assert.ok(!Object.hasOwn(selected.toObject(), 'passwordHash'));
+    assert.equal(selected.tokenVersion, 0);
+    assert.ok(!Object.hasOwn(selected.toJSON(), 'tokenVersion'));
+    assert.ok(!Object.hasOwn(selected.toObject(), 'tokenVersion'));
     assert.ok(!JSON.stringify(selected).includes('$argon2id$'));
   });
 
@@ -155,12 +161,12 @@ describe('Registro de clientes con MongoDB real aislado', { concurrency: false }
     for (const password of ['x'.repeat(8), '🔭'.repeat(8), '🔭'.repeat(20)]) {
       const data = payload({ password, confirmPassword: password });
       assert.equal((await send(data)).status, 201);
-      const user = await UserModel.findOne({ email: data.email }).select('+passwordHash');
+      const user = await UserModel.findOne({ email: data.email }).select('+passwordHash +tokenVersion');
       assert.equal(await argon2.verify(user.passwordHash, password), true);
     }
   });
 
-  for (const field of ['role', 'active', 'createdAt', '_id', 'passwordHash', 'username']) {
+  for (const field of ['role', 'active', 'createdAt', '_id', 'passwordHash', 'username', 'tokenVersion']) {
     it(`rechaza el campo adicional ${field} sin persistirlo`, async () => {
       const data = payload({ [field]: field === 'role' ? 'ADMIN_ROLE' : 'no permitido' });
       assert.equal((await send(data)).status, 400);

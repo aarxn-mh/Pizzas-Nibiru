@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken';
+import type { VerifiedAuthToken } from '../interfaces/auth.interface.js';
 
 interface JwtSettings {
   secret: Buffer;
@@ -42,16 +43,19 @@ export function jwtLifetime(): number {
   return configuration().ttl;
 }
 
-export function generateJWT(userId: string): string {
+export function generateJWT(userId: string, tokenVersion: number): string {
   const config = configuration();
+  if (typeof tokenVersion !== 'number' || !Number.isSafeInteger(tokenVersion) || tokenVersion < 0) {
+    throw new Error('Versión de autenticación no válida.');
+  }
   
-  return jwt.sign({}, config.secret, {
+  return jwt.sign({ tokenVersion }, config.secret, {
     algorithm: 'HS256', subject: userId, issuer: config.issuer,
     audience: config.audience, expiresIn: config.ttl,
   });
 }
 
-export function verifyJWT(token: string): string {
+export function verifyJWT(token: string): VerifiedAuthToken {
   const config = configuration();
   const payload = jwt.verify(token, config.secret, {
     algorithms: ['HS256'], issuer: config.issuer, audience: config.audience,
@@ -59,7 +63,8 @@ export function verifyJWT(token: string): string {
   });
 
   if (typeof payload !== 'object' || payload === null ||
-      Object.keys(payload).some(key => !['sub', 'iss', 'aud', 'iat', 'exp'].includes(key)) ||
+      Object.keys(payload).some(key => !['sub', 'tokenVersion', 'iss', 'aud', 'iat', 'exp'].includes(key)) ||
+      typeof payload.tokenVersion !== 'number' || !Number.isSafeInteger(payload.tokenVersion) || payload.tokenVersion < 0 ||
       typeof payload.sub !== 'string' || !/^[a-f0-9]{24}$/i.test(payload.sub) ||
       payload.iss !== config.issuer || payload.aud !== config.audience ||
       !Number.isSafeInteger(payload.iat) || !Number.isSafeInteger(payload.exp) ||
@@ -67,5 +72,5 @@ export function verifyJWT(token: string): string {
       payload.iat > Math.floor(Date.now() / 1000) || payload.exp - payload.iat !== config.ttl) {
     throw new Error('Payload JWT no válido.');
   }
-  return payload.sub;
+  return { userId: payload.sub, tokenVersion: payload.tokenVersion };
 }

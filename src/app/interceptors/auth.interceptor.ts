@@ -14,8 +14,11 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     const api = new URL(environment.apiUrl, document.baseURI);
     const destination = new URL(req.url, document.baseURI);
     
+    const me = `${api.pathname.replace(/\/$/, '')}/auth/me`;
+    const protectedOperation = (destination.pathname === me && ['GET', 'PATCH'].includes(req.method)) ||
+      (req.method === 'PATCH' && [me + '/email', me + '/password'].includes(destination.pathname));
     allowed = ['http:', 'https:'].includes(destination.protocol) && !destination.username && !destination.password &&
-      destination.origin === api.origin && destination.pathname === `${api.pathname.replace(/\/$/, '')}/auth/me` && ['GET', 'PATCH'].includes(req.method);
+      destination.origin === api.origin && protectedOperation;
   } catch { /* Una URL ajena o inválida no recibe nuestras credenciales. */ }
   
   if (!allowed || req.headers.has('Authorization')) return next(req);

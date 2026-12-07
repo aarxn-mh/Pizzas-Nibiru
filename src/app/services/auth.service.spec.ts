@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse, HttpHeaders, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { vi } from 'vitest';
+import { Observable } from 'rxjs';
 import { AuthService, authErrorMessage } from './auth.service';
 import { CartService } from './cart';
 import { environment } from '../../environments/environment';
@@ -237,5 +238,121 @@ describe('AuthService', () => {
     const pending = http.expectOne(api + '/auth/me');
     vi.advanceTimersByTime(1001); pending.flush({ ok: true, user });
     expect(auth.user()).toBeNull(); expect(emitted).toBe(false);
+  });
+
+  const changed = { ok: true, msg: 'Credenciales actualizadas correctamente. Inicia sesión nuevamente.' };
+  const emailInput = { newEmail: ' NUEVA@EXAMPLE.COM ', currentPassword: '  Nibiru 🔭 demo ' };
+  const passwordInput = { currentPassword: '  Nibiru 🔭 demo ', newPassword: ' Nueva 🔭 123 ', confirmPassword: ' Nueva 🔭 123 ' };
+  for (const kind of ['email', 'password'] as const) {
+    it(kind + ' sends an exact deferred PATCH and ends only its confirmed session', () => {
+      login(); const before = auth.authenticationSnapshot()!;
+      const cart = TestBed.inject(CartService); cart.addProduct('pizza-pepperoni', 2);
+      const operation = kind === 'email' ? auth.changeEmail(emailInput) : auth.changePassword(passwordInput);
+      http.expectNone(api + '/auth/me/' + kind); operation.subscribe();
+      const req = http.expectOne(api + '/auth/me/' + kind);
+      expect(req.request.method).toBe('PATCH');
+      expect(req.request.body).toEqual(kind === 'email' ? { ...emailInput, newEmail: 'nueva@example.com' } : passwordInput);
+      expect(auth.authenticationSnapshot()).toEqual(before);
+      req.flush(changed);
+      expect(auth.user()).toBeNull(); expect(cart.totalQuantity()).toBe(0);
+      expect(auth.sessionEnd()).toEqual({ reason: 'credentials-changed', generation: before.generation });
+      expect(auth.consumeSessionEnd(before.generation + 1)).toBeNull();
+      expect(auth.consumeSessionEnd(before.generation)).toBe('credentials-changed');
+      expect(auth.consumeSessionEnd(before.generation)).toBeNull();
+      login(); expect(auth.sessionEnd()).toBeNull();
+    });
+    it(kind + ' rejects malformed responses without logout and releases the lock', () => {
+      login();
+      for (const value of [null, {}, { ok: false, msg: 'No' }, { ok: true }, { ok: true, msg: '' }, { ok: true, msg: 42 }]) {
+        let status = 0;
+        const operation = kind === 'email' ? auth.changeEmail(emailInput) : auth.changePassword(passwordInput);
+        operation.subscribe({ error: error => status = error.status });
+        http.expectOne(api + '/auth/me/' + kind).flush(value);
+        expect(status).toBe(502); expect(auth.user()).toEqual(user); expect(auth.sessionEnd()).toBeNull();
+      }
+    });
+    it(kind + ' preserves session after 403/409 and never retries', () => {
+      login();
+      for (const status of [400, 403, 409, 413, 429, 500, 503, 0]) {
+        const operation = kind === 'email' ? auth.changeEmail(emailInput) : auth.changePassword(passwordInput);
+        operation.subscribe({ error: () => {} });
+        const req = http.expectOne(api + '/auth/me/' + kind);
+        if (status === 0) req.error(new ProgressEvent('error')); else req.flush({}, { status, statusText: 'Error' });
+        expect(auth.user()).toEqual(user); expect(auth.sessionEnd()).toBeNull(); http.expectNone(() => true);
+      }
+    });
+  }
+  it('rejects runtime credential fields, unchanged values and Unicode violations without HTTP', () => {
+    login();
+    for (const input of [null, {}, { ...emailInput, id: 'b' }, { ...emailInput, newEmail: user.email.toUpperCase() },
+      { ...emailInput, newEmail: 'invalid' }, { ...emailInput, currentPassword: '' }, { ...emailInput, currentPassword: '🔭'.repeat(129) }]) {
+      let status = 0; auth.changeEmail(input as never).subscribe({ error: error => status = error.status }); expect(status).toBe(400);
+    }
+    for (const input of [null, {}, { ...passwordInput, role: 'ADMIN_ROLE' }, { ...passwordInput, newPassword: '🔭'.repeat(7) },
+      { ...passwordInput, newPassword: '🔭'.repeat(21) }, { ...passwordInput, currentPassword: 123 },
+      { ...passwordInput, confirmPassword: 'other' },
+      { currentPassword: 'abcdefgh', newPassword: 'abcdefgh', confirmPassword: 'abcdefgh' }]) {
+      let status = 0; auth.changePassword(input as never).subscribe({ error: error => status = error.status }); expect(status).toBe(400);
+    }
+    http.expectNone(() => true);
+  });
+  it('shares the write lock between credentials, personal changes and reads, including cancellation', () => {
+    login();
+    const sub = auth.changeEmail(emailInput).subscribe();
+    const pending = http.expectOne(api + '/auth/me/email');
+    const competing: Observable<unknown>[] = [auth.changePassword(passwordInput), auth.changeEmail(emailInput), auth.updateMe({ phone: '1' }), auth.getMe()];
+    for (const operation of competing) {
+      let status = 0; operation.subscribe({ error: error => status = error.status }); expect(status).toBe(409);
+    }
+    sub.unsubscribe(); expect(pending.cancelled).toBe(true);
+    auth.updateMe({ phone: '2' }).subscribe();
+    http.expectOne(api + '/auth/me').flush({ ok: true, user: { ...user, phone: '2' } });
+    auth.changePassword(passwordInput).subscribe();
+    http.expectOne(api + '/auth/me/password').flush(changed);
+    expect(auth.user()).toBeNull();
+  });
+  for (const finish of ['success', 'error', 'cancel']) {
+    it('old credential ' + finish + ' cannot end a new session or unlock its operation', () => {
+      login(); let emitted = false;
+      const sub = auth.changeEmail(emailInput).subscribe({ next: () => emitted = true, error: () => {} });
+      const old = http.expectOne(api + '/auth/me/email');
+      auth.logout(); login({ token: 'new' });
+      auth.changePassword(passwordInput).subscribe();
+      const current = http.expectOne(api + '/auth/me/password');
+      if (finish === 'cancel') sub.unsubscribe();
+      else if (finish === 'error') old.flush({}, { status: 403, statusText: 'Forbidden' }); else old.flush(changed);
+      expect(emitted).toBe(false); expect(auth.sessionEnd()).toBeNull();
+      let status = 0; auth.getMe().subscribe({ error: error => status = error.status }); expect(status).toBe(409);
+      current.flush(changed); expect(auth.sessionEnd()!.reason).toBe('credentials-changed');
+    });
+  }
+  it('invalidates older profile reads and distinguishes normal session-end reasons', () => {
+    login(); const generation = auth.authenticationSnapshot()!.generation;
+    auth.getMe().subscribe(() => { throw Error('Stale read'); });
+    const old = http.expectOne(api + '/auth/me');
+    const sub = auth.changeEmail(emailInput).subscribe();
+    http.expectOne(api + '/auth/me/email'); sub.unsubscribe();
+    old.flush({ ok: true, user: { ...user, firstName: 'Vieja' } });
+    expect(auth.user()).toEqual(user);
+    auth.invalidateIfCurrent(generation);
+    expect(auth.sessionEnd()!.reason).toBe('unauthorized');
+    login(); auth.logout(); expect(auth.sessionEnd()!.reason).toBe('logout');
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    login({ expiresIn: 1 }); vi.advanceTimersByTime(1001);
+    expect(auth.sessionEnd()!.reason).toBe('expired');
+  });
+
+  it('keeps credentials transient without storage or console output', () => {
+    const storage = vi.spyOn(Storage.prototype, 'setItem');
+    const log = vi.spyOn(console, 'log'), error = vi.spyOn(console, 'error');
+    try {
+      login();
+      auth.changeEmail(emailInput).subscribe({ error: () => {} });
+      http.expectOne(api + '/auth/me/email').flush({}, { status: 403, statusText: 'Forbidden' });
+      auth.changePassword(passwordInput).subscribe();
+      http.expectOne(api + '/auth/me/password').flush(changed);
+      expect(storage).not.toHaveBeenCalled(); expect(log).not.toHaveBeenCalled(); expect(error).not.toHaveBeenCalled();
+      expect(JSON.stringify(auth.sessionEnd())).not.toContain(passwordInput.currentPassword);
+    } finally { storage.mockRestore(); log.mockRestore(); error.mockRestore(); }
   });
 });

@@ -9,4 +9,10 @@ export interface AuthUser extends Pick<StoredUser, 'firstName' | 'lastName' | 'e
 
 export interface AuthLocals {
   authUser?: AuthUser;
+  authTokenVersion?: number;
+}
+
+export interface VerifiedAuthToken {
+  userId: string;
+  tokenVersion: number;
 }

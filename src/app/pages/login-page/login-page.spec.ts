@@ -204,4 +204,34 @@ describe('LoginPage', () => {
       }
     });
   }
+
+  it('shows credential confirmation once and preserves safe return without sensitive state', async () => {
+    const harness = await RouterTestingHarness.create();
+    await TestBed.inject(Router).navigateByUrl('/login?returnUrl=%2Fmi-cuenta', { state: { credentialsChanged: true } });
+    await harness.fixture.whenStable();
+    expect(harness.routeNativeElement!.querySelector('.auth-feedback')!.textContent).toBe('Credenciales actualizadas correctamente. Inicia sesión nuevamente.');
+    expect(history.state?.credentialsChanged).toBeUndefined();
+    const reentry = TestBed.createComponent(LoginPage); await reentry.whenStable();
+    expect(reentry.componentInstance.feedback()).toBe('');
+    expect(TestBed.inject(Router).url).toBe('/login?returnUrl=%2Fmi-cuenta');
+  });
+  it('preserves the separate registration confirmation', async () => {
+    const harness = await RouterTestingHarness.create();
+    await TestBed.inject(Router).navigateByUrl('/login', { state: { registrationSuccess: true } });
+    await harness.fixture.whenStable();
+    expect(harness.routeNativeElement!.querySelector('.auth-feedback')!.textContent).toBe('Cuenta creada correctamente. Ya puedes iniciar sesión.');
+    history.replaceState({}, '');
+  });
+
+  it('consumes credential history state once while preserving unrelated Router state', async () => {
+    history.replaceState({ credentialsChanged: true, navigationId: 7 }, '');
+    try {
+      const first = TestBed.createComponent(LoginPage); await first.whenStable();
+      expect(first.componentInstance.feedback()).toBe('Credenciales actualizadas correctamente. Inicia sesión nuevamente.');
+      expect(history.state.credentialsChanged).toBeUndefined();
+      expect(history.state.navigationId).toBe(7);
+      const second = TestBed.createComponent(LoginPage); await second.whenStable();
+      expect(second.componentInstance.feedback()).toBe('');
+    } finally { history.replaceState({}, ''); }
+  });
 });

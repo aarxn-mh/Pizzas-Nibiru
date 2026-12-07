@@ -99,4 +99,33 @@ describe('authInterceptor', () => {
       expect(auth.authenticationSnapshot()!.token).toBe('new');
     }
   });
+
+  for (const suffix of ['/email', '/password']) {
+    it('protects only PATCH at ' + suffix + ' and preserves auth on 403', () => {
+      login();
+      client.patch(api + '/auth/me' + suffix, {}).subscribe({ error: () => {} });
+      const req = http.expectOne(api + '/auth/me' + suffix);
+      expect(req.request.headers.get('Authorization')).toBe('Bearer a');
+      req.flush({}, { status: 403, statusText: 'Forbidden' }); expect(auth.user()).not.toBeNull();
+      for (const method of ['GET', 'POST', 'PUT', 'DELETE']) {
+        client.request(method, api + '/auth/me' + suffix).subscribe();
+        const publicRequest = http.expectOne(api + '/auth/me' + suffix);
+        expect(publicRequest.request.headers.has('Authorization')).toBe(false); publicRequest.flush({});
+      }
+      for (const url of [api + '/auth/me' + suffix + '/extra', api + '/auth/me' + suffix + '-fake',
+        'https://evil.example/api/auth/me' + suffix, 'http://localhost.evil.example/api/auth/me' + suffix]) {
+        client.patch(url, {}).subscribe();
+        const other = http.expectOne(url); expect(other.request.headers.has('Authorization')).toBe(false); other.flush({});
+      }
+    });
+    it('a current 401 ends its session while an old ' + suffix + ' 401 cannot end a newer one', () => {
+      login(); client.patch(api + '/auth/me' + suffix, {}).subscribe({ error: () => {} });
+      http.expectOne(api + '/auth/me' + suffix).flush({}, { status: 401, statusText: 'Unauthorized' });
+      expect(auth.sessionEnd()!.reason).toBe('unauthorized');
+      login(); client.patch(api + '/auth/me' + suffix, {}).subscribe({ error: () => {} });
+      const old = http.expectOne(api + '/auth/me' + suffix); login('new');
+      old.flush({}, { status: 401, statusText: 'Unauthorized' });
+      expect(auth.authenticationSnapshot()!.token).toBe('new');
+    });
+  }
 });

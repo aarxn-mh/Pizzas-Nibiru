@@ -22,7 +22,13 @@ export function unicodeLength(min: number, max: number): ValidatorFn {
 }
 
 export function passwordsMatch(group: AbstractControl): ValidationErrors | null {
-  const password = group.get('password')?.value;
-  const confirmation = group.get('confirmPassword')?.value;
-  return password && confirmation && password !== confirmation ? { passwordMismatch: true } : null;
+  return matchingFields('password', 'confirmPassword')(group);
+}
+
+export function matchingFields(first: string, second: string): ValidatorFn {
+  return group => {
+    const password = group.get(first)?.value;
+    const confirmation = group.get(second)?.value;
+    return password && confirmation && password !== confirmation ? { passwordMismatch: true } : null;
+  };
 }

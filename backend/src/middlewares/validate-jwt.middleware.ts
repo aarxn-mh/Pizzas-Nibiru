@@ -1,8 +1,8 @@
 import type { Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
 import { verifyJWT } from '../helpers/jwt.helper.js';
-import { UserModel } from '../models/user.model.js';
-import type { AuthLocals } from '../interfaces/auth.interface.js';
+import { isValidTokenVersion, UserModel } from '../models/user.model.js';
+import type { AuthLocals, VerifiedAuthToken } from '../interfaces/auth.interface.js';
 
 export async function validateJWT(
   request: Request, response: Response<unknown, AuthLocals>, next: NextFunction,): Promise<void> {
@@ -20,10 +20,10 @@ export async function validateJWT(
     unauthorized(); return; 
   }
 
-  let userId: string;
+  let context: VerifiedAuthToken;
 
   try {
-    userId = verifyJWT(bearer[1]);
+    context = verifyJWT(bearer[1]);
   } catch {
     unauthorized();
     return;
@@ -37,15 +37,17 @@ export async function validateJWT(
     return;
   }
   try {
-    const user = await UserModel.findById(userId).select('firstName lastName email phone role active');
-    if (!user?.active) { 
+    // lean no aplica defaults: un documento sin versión no equivale a versión cero.
+    const user = await UserModel.findById(context.userId).select('firstName lastName email phone role active +tokenVersion').lean();
+    if (!user?.active || !isValidTokenVersion(user.tokenVersion) || user.tokenVersion !== context.tokenVersion) {
       unauthorized(); return; 
     }
 
     response.locals.authUser = {
-      id: user.id, firstName: user.firstName, lastName: user.lastName,
+      id: user._id.toString(), firstName: user.firstName, lastName: user.lastName,
       email: user.email, phone: user.phone, role: user.role,
     };
+    response.locals.authTokenVersion = context.tokenVersion;
     next();
 
   } catch (error: unknown) {

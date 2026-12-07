@@ -3,7 +3,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
 import { catchError, defer, EMPTY, finalize, map, mergeMap, Observable, of, throwError } from 'rxjs';
 import { environment } from '../../environments/environment';
-import { AuthUser, LoginRequest, LoginResponse, MeResponse, RegisterRequest, RegisterResponse, UpdateProfileRequest } from '../interfaces/auth.interface';
+import { AuthUser, ChangeCredentialsResponse, ChangeEmailRequest, ChangePasswordRequest, LoginRequest, LoginResponse, MeResponse, RegisterRequest, RegisterResponse, UpdateProfileRequest } from '../interfaces/auth.interface';
 import { CartService } from './cart';
 
 interface Session {
@@ -12,6 +12,8 @@ interface Session {
   readonly expiresAt: number;
   readonly generation: number;
 }
+
+type SessionEndReason = 'logout' | 'expired' | 'unauthorized' | 'credentials-changed';
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -40,6 +42,8 @@ export class AuthService {
   private readonly document = inject(DOCUMENT);
   private readonly sessionState = signal<Session | null>(null);
   private readonly noticeState = signal('');
+  private readonly sessionEndState = signal<{ readonly reason: SessionEndReason; readonly generation: number } | null>(null);
+  readonly sessionEnd = this.sessionEndState.asReadonly();
   readonly notice = this.noticeState.asReadonly();
   private readonly session = this.sessionState.asReadonly();
   private generation = 0;
@@ -103,6 +107,7 @@ export class AuthService {
         
         const session: Session = Object.freeze({ token: value['token'], user, expiresAt, generation: ++this.generation });
         this.resetProfileOperations();
+        this.sessionEndState.set(null);
         this.sessionState.set(session);
         this.noticeState.set('');
         this.schedule(session);
@@ -148,27 +153,74 @@ export class AuthService {
         body[field] = value.trim();
       }
 
-      // El bloqueo pertenece a esta operación, no solamente a una sesión.
-      const operation = { generation: snapshot.generation, revision: ++this.profileRevision };
-      this.profileWrite = operation;
-      return this.http.patch<unknown>(`${environment.apiUrl}/auth/me`, body).pipe(
-        mergeMap(value => {
-          if (!this.isCurrent(operation.generation) || this.profileWrite !== operation ||
-              this.profileRevision !== operation.revision) return EMPTY;
-          return of(this.acceptProfile(value, snapshot));
-        }),
-        catchError((error: unknown) => {
-          if (!this.isCurrent(operation.generation) || this.profileWrite !== operation) return EMPTY;
-          return throwError(() => error);
-        }),
-        finalize(() => {
-          if (this.profileWrite === operation) {
-            this.profileWrite = null;
-            ++this.profileRevision;
-          }
-        }),
-      );
+      return this.writeAccount(snapshot,
+        () => this.http.patch<unknown>(`${environment.apiUrl}/auth/me`, body),
+        value => this.acceptProfile(value, snapshot));
     });
+  }
+
+  changeEmail(input: ChangeEmailRequest): Observable<ChangeCredentialsResponse> {
+    return this.changeCredentials('email', input);
+  }
+
+  changePassword(input: ChangePasswordRequest): Observable<ChangeCredentialsResponse> {
+    return this.changeCredentials('password', input);
+  }
+
+  private changeCredentials(kind: 'email' | 'password', input: unknown): Observable<ChangeCredentialsResponse> {
+    return defer(() => {
+      const snapshot = this.authenticationSnapshot();
+      if (!snapshot) return throwError(() => new HttpErrorResponse({ status: 401 }));
+      const fields = kind === 'email' ? ['newEmail', 'currentPassword'] : ['currentPassword', 'newPassword', 'confirmPassword'];
+      const invalidInput = () => throwError(() => new HttpErrorResponse({ status: 400 }));
+      if (!object(input) || Object.keys(input).length !== fields.length ||
+          Object.keys(input).some(key => !fields.includes(key)) ||
+          fields.some(key => !Object.hasOwn(input, key) || typeof input[key] !== 'string')) return invalidInput();
+      const currentPassword = input['currentPassword'] as string;
+      if ([...currentPassword].length < 1 || [...currentPassword].length > 128) return invalidInput();
+      let body: ChangeEmailRequest | ChangePasswordRequest;
+      if (kind === 'email') {
+        const newEmail = (input['newEmail'] as string).trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(newEmail) || newEmail === snapshot.user.email.trim().toLowerCase()) return invalidInput();
+        body = { newEmail, currentPassword };
+      } else {
+        const newPassword = input['newPassword'] as string;
+        const confirmPassword = input['confirmPassword'] as string;
+        if ([...newPassword].length < 8 || [...newPassword].length > 20 ||
+            newPassword !== confirmPassword || newPassword === currentPassword) return invalidInput();
+        body = { currentPassword, newPassword, confirmPassword };
+      }
+      return this.writeAccount(snapshot,
+        () => this.http.patch<unknown>(`${environment.apiUrl}/auth/me/${kind}`, body), value => {
+          if (!object(value) || value['ok'] !== true || typeof value['msg'] !== 'string' || !value['msg'].trim()) throw invalidResponse();
+          this.finishSession('credentials-changed');
+          return { ok: true as const, msg: value['msg'] };
+        });
+    });
+  }
+
+  private writeAccount<T>(snapshot: Session, request: () => Observable<unknown>, accept: (value: unknown) => T): Observable<T> {
+    if (this.profileWrite) return throwError(() => new HttpErrorResponse({ status: 409, statusText: 'Actualización de cuenta pendiente' }));
+    // El bloqueo pertenece a esta operación, no solamente a una sesión.
+    const operation = { generation: snapshot.generation, revision: ++this.profileRevision };
+    this.profileWrite = operation;
+    return request().pipe(
+      mergeMap(value => {
+        if (!this.isCurrent(operation.generation) || this.profileWrite !== operation ||
+            this.profileRevision !== operation.revision) return EMPTY;
+        return of(accept(value));
+      }),
+      catchError((error: unknown) => {
+        if (!this.isCurrent(operation.generation) || this.profileWrite !== operation) return EMPTY;
+        return throwError(() => error);
+      }),
+      finalize(() => {
+        if (this.profileWrite === operation) {
+          this.profileWrite = null;
+          ++this.profileRevision;
+        }
+      }),
+    );
   }
 
   private acceptProfile(value: unknown, snapshot: Session): MeResponse {
@@ -199,7 +251,14 @@ export class AuthService {
   }
 
   invalidateIfCurrent(generation: number): void {
-    if (this.session()?.generation === generation) this.logout();
+    if (this.session()?.generation === generation) this.finishSession('unauthorized');
+  }
+
+  consumeSessionEnd(generation: number): SessionEndReason | null {
+    const end = this.sessionEndState();
+    if (this.session() || end?.generation !== generation) return null;
+    this.sessionEndState.set(null);
+    return end.reason;
   }
 
   reportProfileUnavailable(generation: number): void {
@@ -207,6 +266,12 @@ export class AuthService {
   }
 
   logout(): void {
+    this.finishSession('logout');
+  }
+
+  private finishSession(reason: SessionEndReason): void {
+    const previous = this.session();
+    this.sessionEndState.set(previous ? Object.freeze({ reason, generation: previous.generation }) : null);
     clearTimeout(this.timer);
     this.timer = undefined;
     ++this.loginAttempt;
@@ -219,14 +284,14 @@ export class AuthService {
 
   private expireIfNeeded(): void {
     const current = this.session();
-    if (current && Date.now() >= current.expiresAt) this.logout();
+    if (current && Date.now() >= current.expiresAt) this.finishSession('expired');
   }
 
   private schedule(session: Session): void {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       if (this.session()?.generation !== session.generation) return;
-      if (Date.now() >= session.expiresAt) this.logout();
+      if (Date.now() >= session.expiresAt) this.finishSession('expired');
       else this.schedule(session);
     }, Math.min(Math.max(0, session.expiresAt - Date.now()), 2147483647));
   }

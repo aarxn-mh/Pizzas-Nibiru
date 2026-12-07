@@ -5,7 +5,7 @@
     <p>Consulta y actualiza tu nombre, apellidos y teléfono.</p>
   </header>
   @if (auth.user(); as user) {
-    <section class="profile-card" aria-labelledby="personal-title" [attr.aria-busy]="loading() || submitting()">
+    <section class="profile-card" aria-labelledby="personal-title" [attr.aria-busy]="loading() || (submitting() && editing())">
       <div class="card-heading">
         <div>
           <h2 id="personal-title">{{ editing() ? 'Editar información personal' : 'Información personal' }}</h2>
@@ -15,7 +15,7 @@
       </div>
       <div role="status" aria-live="polite" aria-atomic="true">
         @if (loading()) { <p class="notice">Consultando la información de tu cuenta…</p> }
-        @if (submitting()) { <p class="notice">Guardando los cambios…</p> }
+        @if (submitting() && editing()) { <p class="notice">Guardando los cambios…</p> }
         @if (feedback()) { <p class="notice success">{{ feedback() }}</p> }
         @if (error()) {
           <p class="notice error">{{ error() }}</p>
@@ -62,8 +62,85 @@
           <div><dt>Tipo de cuenta</dt><dd>{{ accountType() }}</dd></div>
         </dl>
         <div class="actions">
-          <button class="refresh-button" type="button" (click)="refresh()" [disabled]="loading() || submitting()">Volver a consultar</button>
-          <button class="secondary edit-button" type="button" (click)="startEditing()" [disabled]="loading() || submitting()">Editar información</button>
+          <button class="refresh-button" type="button" (click)="refresh()" [disabled]="loading() || submitting() || mode() !== 'view'">Volver a consultar</button>
+          <button class="secondary edit-button" type="button" (click)="startEditing()" [disabled]="loading() || submitting() || mode() !== 'view'">Editar información</button>
+        </div>
+      }
+    </section>
+
+    <section class="profile-card security-card" aria-labelledby="security-title" [attr.aria-busy]="submitting() && mode() !== 'personal'">
+      <h2 id="security-title">Seguridad de la cuenta</h2>
+      <p class="security-intro">Correo actual: <strong>{{ user.email }}</strong></p>
+      <p class="form-note">Cambiar tus credenciales finalizará las sesiones anteriores. Tendrás que iniciar sesión nuevamente y se limpiará tu carrito local.</p>
+      <div role="status" aria-live="polite" aria-atomic="true">
+        @if (submitting() && mode() !== 'personal') { <p class="notice">Actualizando credenciales…</p> }
+        @if (securityError()) { <p class="notice error">{{ securityError() }}</p> }
+      </div>
+      @if (mode() === 'email') {
+        <form class="security-form email-form" [formGroup]="emailForm" (ngSubmit)="saveCredentials('email')" novalidate [attr.aria-busy]="submitting()">
+          <p class="form-note">Inicia sesión con el nuevo correo después del cambio.</p>
+          <div class="profile-fields">
+            <div>
+              <label for="email-newEmail">Nuevo correo electrónico</label>
+              <input id="email-newEmail" type="email" autocomplete="email" formControlName="newEmail" required [attr.aria-invalid]="fieldInvalid(emailForm.controls.newEmail)" [attr.aria-describedby]="fieldInvalid(emailForm.controls.newEmail) ? 'email-newEmail-error' : null">
+              @if (fieldInvalid(emailForm.controls.newEmail)) {
+                <p class="field-error" id="email-newEmail-error">{{ emailForm.controls.newEmail.hasError('required') ? 'Escribe el nuevo correo.' : emailForm.controls.newEmail.hasError('sameEmail') ? 'El nuevo correo debe ser diferente del actual.' : 'Escribe un correo electrónico con formato válido.' }}</p>
+              }
+            </div>
+            <div>
+              <label for="email-currentPassword">Contraseña actual</label>
+              <input id="email-currentPassword" type="password" autocomplete="current-password" formControlName="currentPassword" required [attr.aria-invalid]="fieldInvalid(emailForm.controls.currentPassword)" [attr.aria-describedby]="fieldInvalid(emailForm.controls.currentPassword) ? 'email-currentPassword-error' : null">
+              @if (fieldInvalid(emailForm.controls.currentPassword)) {
+                <p class="field-error" id="email-currentPassword-error">{{ emailForm.controls.currentPassword.hasError('required') ? 'Escribe tu contraseña actual.' : 'La contraseña actual debe tener entre 1 y 128 caracteres Unicode.' }}</p>
+              }
+            </div>
+          </div>
+          <div class="actions security-actions">
+            <button class="email-submit" type="submit" [disabled]="submitting()">Actualizar correo</button>
+            <button class="secondary security-cancel" type="button" (click)="cancelEditing()" [disabled]="submitting()">Cancelar</button>
+          </div>
+        </form>
+      } @else if (mode() === 'password') {
+        <form class="security-form password-form" [formGroup]="passwordForm" (ngSubmit)="saveCredentials('password')" novalidate [attr.aria-busy]="submitting()">
+          <p class="form-note">La nueva contraseña debe tener entre 8 y 20 caracteres.</p>
+          <div class="profile-fields">
+            <div>
+              <label for="password-currentPassword">Contraseña actual</label>
+              <input id="password-currentPassword" type="password" autocomplete="current-password" formControlName="currentPassword" required [attr.aria-invalid]="fieldInvalid(passwordForm.controls.currentPassword)" [attr.aria-describedby]="fieldInvalid(passwordForm.controls.currentPassword) ? 'password-currentPassword-error' : null">
+              @if (fieldInvalid(passwordForm.controls.currentPassword)) {
+                <p class="field-error" id="password-currentPassword-error">{{ passwordForm.controls.currentPassword.hasError('required') ? 'Escribe tu contraseña actual.' : 'La contraseña actual debe tener entre 1 y 128 caracteres Unicode.' }}</p>
+              }
+            </div>
+            <div>
+              <label for="password-newPassword">Nueva contraseña</label>
+              <input id="password-newPassword" type="password" autocomplete="new-password" formControlName="newPassword" required [attr.aria-invalid]="fieldInvalid(passwordForm.controls.newPassword) || passwordUnchanged()" [attr.aria-describedby]="fieldInvalid(passwordForm.controls.newPassword) || passwordUnchanged() ? 'password-newPassword-error' : null">
+              @if (fieldInvalid(passwordForm.controls.newPassword) || passwordUnchanged()) {
+                <p class="field-error" id="password-newPassword-error">{{ passwordForm.controls.newPassword.hasError('required') ? 'Escribe la nueva contraseña.' : passwordUnchanged() ? 'La nueva contraseña debe ser diferente de la actual.' : 'La nueva contraseña debe tener entre 8 y 20 caracteres Unicode.' }}</p>
+              }
+            </div>
+            <div>
+              <label for="password-confirmPassword">Confirmación de nueva contraseña</label>
+              <input id="password-confirmPassword" type="password" autocomplete="new-password" formControlName="confirmPassword" required [attr.aria-invalid]="fieldInvalid(passwordForm.controls.confirmPassword) || passwordMismatch()" [attr.aria-describedby]="fieldInvalid(passwordForm.controls.confirmPassword) || passwordMismatch() ? 'password-confirmPassword-error' : null">
+              @if (fieldInvalid(passwordForm.controls.confirmPassword) || passwordMismatch()) {
+                <p class="field-error" id="password-confirmPassword-error">{{ passwordForm.controls.confirmPassword.hasError('required') ? 'Confirma la nueva contraseña.' : 'Las contraseñas no coinciden.' }}</p>
+              }
+            </div>
+          </div>
+          <div class="actions security-actions">
+            <button class="password-submit" type="submit" [disabled]="submitting()">Actualizar contraseña</button>
+            <button class="secondary security-cancel" type="button" (click)="cancelEditing()" [disabled]="submitting()">Cancelar</button>
+          </div>
+        </form>
+      } @else {
+        <div class="actions">
+          <button class="change-email" type="button" (click)="startSecurity('email')" [disabled]="mode() !== 'view' || loading() || submitting()">Cambiar correo</button>
+          <button class="change-password" type="button" (click)="startSecurity('password')" [disabled]="mode() !== 'view' || loading() || submitting()">Cambiar contraseña</button>
+        </div>
+      }
+      @if (uncertainResult()) {
+        <div class="actions uncertainty-actions">
+          <button class="secondary check-account" type="button" (click)="checkAccount()" [disabled]="submitting()">Comprobar cuenta</button>
+          <a routerLink="/login">Iniciar sesión nuevamente</a>
         </div>
       }
     </section>

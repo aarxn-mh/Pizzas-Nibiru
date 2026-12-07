@@ -1,5 +1,5 @@
 import { FormControl, FormGroup, Validators } from '@angular/forms';
-import { normalizedEmail, passwordsMatch, trimmedRequired, unicodeLength } from './auth.validators';
+import { matchingFields, normalizedEmail, passwordsMatch, trimmedRequired, unicodeLength } from './auth.validators';
 
 describe('auth validators', () => {
   it('counts Unicode code points without transforming values', () => {
@@ -22,5 +22,13 @@ describe('auth validators', () => {
     expect(group.hasError('passwordMismatch')).toBe(false);
     group.controls.confirmPassword.setValue('different'); expect(group.hasError('passwordMismatch')).toBe(true);
     group.controls.confirmPassword.setValue('abcdefgh'); expect(group.valid).toBe(true);
+  });
+
+  it('compares configurable password controls without changing registration compatibility', () => {
+    const group = new FormGroup({ newPassword: new FormControl('🔭'.repeat(8)), confirmPassword: new FormControl('') },
+      { validators: matchingFields('newPassword', 'confirmPassword') });
+    expect(group.hasError('passwordMismatch')).toBe(false);
+    group.controls.confirmPassword.setValue('Otra'); expect(group.hasError('passwordMismatch')).toBe(true);
+    group.controls.confirmPassword.setValue('🔭'.repeat(8)); expect(group.valid).toBe(true);
   });
 });

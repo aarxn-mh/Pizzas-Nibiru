@@ -7,7 +7,7 @@ import authRoutes from '../routes/auth.routes.js';
 import { UserModel } from './user.model.js';
 import { initializeJwt } from '../helpers/jwt.helper.js';
 import { initializeLogin } from '../controllers/auth.controller.js';
-import { loginIpLimit } from '../middlewares/login-rate-limit.middleware.js';
+import { credentialsIpLimit, loginIpLimit } from '../middlewares/login-rate-limit.middleware.js';
 
 export class Server {
   private readonly app: Application;
@@ -38,6 +38,7 @@ export class Server {
     
     // También contar solicitudes cuyo JSON sea rechazado por el parser.
     this.app.post('/api/auth/login', loginIpLimit);
+    this.app.patch(['/api/auth/me/email', '/api/auth/me/password'], credentialsIpLimit);
     this.app.use(express.json());
   }
 

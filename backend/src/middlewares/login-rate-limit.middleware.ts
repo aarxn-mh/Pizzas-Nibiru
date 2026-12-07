@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
+import type { AuthLocals } from '../interfaces/auth.interface.js';
 
 const windowMs = 15 * 60 * 1000;
 const message = { ok: false, msg: 'Demasiados intentos. Inténtalo más tarde.' };
@@ -22,4 +23,23 @@ export const loginAccountLimit = rateLimit({
   // Solo conservar intentos finalizados con 401. Se descuentan 2xx, 400, 429 y 5xx.
   skipSuccessfulRequests: true,
   requestWasSuccessful: (_request, response) => response.statusCode !== 401,
+});
+
+// Decisiones para el entorno. Contadores en memoria: se reinician con Node
+// y no se comparten entre procesos. Las solicitudes pendientes ocupan cupo temporal.
+export const credentialsIpLimit = rateLimit({
+  windowMs, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false, message,
+});
+
+export const credentialsAccountLimit = rateLimit({
+  windowMs, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false, message,
+  keyGenerator: (_request, response) => (response.locals as AuthLocals).authUser!.id,
+});
+
+export const credentialsPasswordLimit = rateLimit({
+  windowMs, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false, message,
+  keyGenerator: (request, response) =>
+    `${ipKeyGenerator(request.ip ?? request.socket.remoteAddress ?? 'unknown')}:${(response.locals as AuthLocals).authUser!.id}`,
+  skipSuccessfulRequests: true,
+  requestWasSuccessful: (_request, response) => response.statusCode !== 403,
 });

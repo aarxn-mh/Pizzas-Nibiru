@@ -1,15 +1,15 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, effect, ElementRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Router } from '@angular/router';
-import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
+import { Router, RouterLink } from '@angular/router';
+import { AbstractControl, FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { finalize } from 'rxjs';
-import { AuthService } from '../../services/auth.service';
-import { trimmedRequired } from '../../validators/auth.validators';
+import { AuthService, authErrorMessage } from '../../services/auth.service';
+import { matchingFields, normalizedEmail, trimmedRequired, unicodeLength } from '../../validators/auth.validators';
 
 @Component({
   standalone: true,
-  imports: [ReactiveFormsModule],
+  imports: [ReactiveFormsModule, RouterLink],
   selector: 'app-profile-page',
   styleUrl: './profile-page.css',
   templateUrl: './profile-page.html',
@@ -20,15 +20,32 @@ export class ProfilePage {
   private readonly destroyRef = inject(DestroyRef);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly loading = signal(false);
-  readonly editing = signal(false);
+  readonly mode = signal<'view' | 'personal' | 'email' | 'password'>('view');
+  readonly editing = computed(() => this.mode() === 'personal');
   readonly submitting = signal(false);
   readonly feedback = signal('');
+  readonly securityError = signal('');
+  readonly uncertainResult = signal(false);
   readonly form = new FormGroup({
     firstName: new FormControl('', { nonNullable: true, validators: [trimmedRequired] }),
     lastName: new FormControl('', { nonNullable: true, validators: [trimmedRequired] }),
     phone: new FormControl('', { nonNullable: true, validators: [trimmedRequired] }),
   });
+  readonly emailForm = new FormGroup({
+    newEmail: new FormControl('', { nonNullable: true, validators: [trimmedRequired, normalizedEmail, control =>
+      control.value.trim().toLowerCase() === this.auth.user()?.email.trim().toLowerCase() ? { sameEmail: true } : null] }),
+    currentPassword: new FormControl('', { nonNullable: true, validators: [Validators.required, unicodeLength(1, 128)] }),
+  });
+  readonly passwordForm = new FormGroup({
+    currentPassword: new FormControl('', { nonNullable: true, validators: [Validators.required, unicodeLength(1, 128)] }),
+    newPassword: new FormControl('', { nonNullable: true, validators: [Validators.required, unicodeLength(8, 20)] }),
+    confirmPassword: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
+  }, { validators: [matchingFields('newPassword', 'confirmPassword'), group => {
+    const current = group.get('currentPassword')?.value, next = group.get('newPassword')?.value;
+    return current && next && current === next ? { passwordUnchanged: true } : null;
+  }] });
   private draftGeneration: number | undefined;
+  private observedGeneration: number | undefined;
   readonly error = signal('');
   readonly accountType = computed(() => this.auth.role() === 'ADMIN_ROLE' ? 'Administrador' : 'Cliente');
   private redirecting = false;
@@ -37,7 +54,11 @@ export class ProfilePage {
     effect(() => {
       const user = this.auth.user();
       const navigation = this.router.currentNavigation();
-      if (!user || (this.editing() && this.draftGeneration !== this.auth.authenticationSnapshot()?.generation)) {
+      if (user) {
+        const snapshot = this.auth.authenticationSnapshot();
+        if (snapshot) this.observedGeneration = snapshot.generation;
+      }
+      if (!user || (this.mode() !== 'view' && this.draftGeneration !== this.auth.authenticationSnapshot()?.generation)) {
         this.clearDraft();
         this.feedback.set('');
         this.error.set('');
@@ -46,16 +67,19 @@ export class ProfilePage {
       // Una salida iniciada, incluido logout a Home, tiene prioridad.
       if (!user && !navigation && !this.redirecting) {
         this.redirecting = true;
+        const reason = this.observedGeneration === undefined ? null : this.auth.consumeSessionEnd(this.observedGeneration);
         void this.router.navigate(['/login'], {
           queryParams: { returnUrl: '/mi-cuenta' }, replaceUrl: true,
+          ...(reason === 'credentials-changed' ? { state: { credentialsChanged: true } } : {}),
         });
       }
     });
+    this.destroyRef.onDestroy(() => this.clearDraft());
     this.refresh();
   }
 
   refresh(): void {
-    if (this.loading() || this.editing() || this.submitting()) return;
+    if (this.loading() || this.mode() !== 'view' || this.submitting()) return;
     
     const session = this.auth.authenticationSnapshot();
     
@@ -75,7 +99,7 @@ export class ProfilePage {
   }
 
   startEditing(): void {
-    if (this.loading() || this.submitting() || this.editing()) return;
+    if (this.loading() || this.submitting() || this.mode() !== 'view') return;
     const session = this.auth.authenticationSnapshot();
     if (!session) return;
     const { firstName, lastName, phone } = session.user;
@@ -83,7 +107,7 @@ export class ProfilePage {
     this.form.reset({ firstName, lastName, phone });
     this.error.set('');
     this.feedback.set('');
-    this.editing.set(true);
+    this.mode.set('personal');
   }
 
   cancelEditing(): void {
@@ -131,9 +155,94 @@ export class ProfilePage {
   }
 
   private clearDraft(): void {
-    this.editing.set(false);
+    this.mode.set('view');
     this.draftGeneration = undefined;
     this.form.reset({}, { emitEvent: false });
+    this.emailForm.reset({}, { emitEvent: false });
+    this.passwordForm.reset({}, { emitEvent: false });
+    this.securityError.set('');
+    this.uncertainResult.set(false);
+  }
+
+  startSecurity(kind: 'email' | 'password'): void {
+    if (this.mode() !== 'view' || this.loading() || this.submitting()) return;
+    const snapshot = this.auth.authenticationSnapshot();
+    if (!snapshot) return;
+    this.clearDraft();
+    this.error.set('');
+    this.feedback.set('');
+    this.draftGeneration = snapshot.generation;
+    this.mode.set(kind);
+  }
+
+  fieldInvalid(control: AbstractControl): boolean {
+    return control.invalid && (control.touched || control.dirty);
+  }
+
+  passwordMismatch(): boolean {
+    const control = this.passwordForm.controls.confirmPassword;
+    return this.passwordForm.hasError('passwordMismatch') && (control.touched || control.dirty);
+  }
+
+  passwordUnchanged(): boolean {
+    const control = this.passwordForm.controls.newPassword;
+    return this.passwordForm.hasError('passwordUnchanged') && (control.touched || control.dirty);
+  }
+
+  saveCredentials(kind: 'email' | 'password'): void {
+    if (this.mode() !== kind || this.loading() || this.submitting()) return;
+    
+    const snapshot = this.auth.authenticationSnapshot();
+    if (!snapshot || snapshot.generation !== this.draftGeneration) { this.clearDraft(); return; }
+    
+    const form = kind === 'email' ? this.emailForm : this.passwordForm;
+    this.emailForm.controls.newEmail.updateValueAndValidity({ emitEvent: false });
+    form.markAllAsTouched();
+    if (form.invalid) {
+      this.securityError.set('Revisa los campos indicados. No se enviaron los cambios.');
+      const first = Object.entries<AbstractControl>(form.controls).find(([, control]) => control.invalid)?.[0] ??
+        (this.passwordUnchanged() ? 'newPassword' : 'confirmPassword');
+      this.element.nativeElement.querySelector<HTMLInputElement>(`#${kind}-${first}`)?.focus();
+      return;
+    }
+
+    const operation = kind === 'email' ? this.auth.changeEmail(this.emailForm.getRawValue()) :
+      this.auth.changePassword(this.passwordForm.getRawValue());
+    this.securityError.set('');
+    this.uncertainResult.set(false);
+    this.submitting.set(true);
+    form.disable({ emitEvent: false });
+    
+    operation.pipe(
+      finalize(() => { this.submitting.set(false); form.enable({ emitEvent: false }); }),
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
+      // El effect observa el motivo de cierre. Este callback no navega.
+      next: () => this.clearDraft(),
+      error: (error: unknown) => {
+        
+        if (!this.auth.isCurrent(snapshot.generation)) return;
+        // Conservar solo el nuevo correo; no mantener contraseñas tras un error.
+        this.emailForm.controls.currentPassword.reset('', { emitEvent: false });
+        this.passwordForm.reset({}, { emitEvent: false });
+        const status = error instanceof HttpErrorResponse ? error.status : undefined;
+        const uncertain = status === 0 || status === undefined || status >= 500;
+        this.uncertainResult.set(uncertain);
+        this.securityError.set(uncertain
+          ? 'No fue posible confirmar el resultado. El cambio podría haberse aplicado. Comprueba tu cuenta o inicia sesión nuevamente antes de repetirlo.'
+          : status === 403 ? 'La contraseña actual no es correcta. Vuelve a escribirla.'
+          : status === 409 ? 'El correo puede estar ocupado o la cuenta cambió durante la operación. Comprueba tus datos.'
+          : status === 429 ? authErrorMessage(error)
+          : status === 413 ? 'La solicitud es demasiado grande.'
+          : 'Revisa los datos enviados. No se pudo completar el cambio.');
+      },
+    });
+  }
+
+  checkAccount(): void {
+    if (this.submitting()) return;
+    this.cancelEditing();
+    this.refresh();
   }
 
   private errorMessage(error: unknown): string {

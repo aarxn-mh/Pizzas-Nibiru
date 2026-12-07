@@ -214,4 +214,155 @@ describe('ProfilePage', () => {
       expect(TestBed.inject(Router).url).toBe('/login?returnUrl=%2Fmi-cuenta');
     } finally { time.mockRestore(); }
   });
+
+  const emailDraft = { newEmail: ' NUEVA@EXAMPLE.COM ', currentPassword: ' Actual 🔭 123 ' };
+  const passwordDraft = { currentPassword: ' Actual 🔭 123 ', newPassword: ' Nueva 🔭 123 ', confirmPassword: ' Nueva 🔭 123 ' };
+  const credentialsChanged = { ok: true, msg: 'Credenciales actualizadas correctamente. Inicia sesión nuevamente.' };
+  it('keeps the three editors mutually exclusive and cancels without sending credentials', async () => {
+    const { harness, page } = await open(); page.startSecurity('email'); expect(page.mode()).toBe('view');
+    me().flush({ ok: true, user });
+    page.startEditing(); page.startSecurity('email'); expect(page.mode()).toBe('personal');
+    page.cancelEditing(); page.startSecurity('email'); page.emailForm.setValue(emailDraft);
+    page.startSecurity('password'); page.startEditing(); expect(page.mode()).toBe('email');
+    page.cancelEditing(); expect(page.emailForm.getRawValue()).toEqual({ newEmail: '', currentPassword: '' });
+    page.startSecurity('password'); page.passwordForm.setValue(passwordDraft);
+    page.cancelEditing(); expect(page.passwordForm.getRawValue()).toEqual({ currentPassword: '', newPassword: '', confirmPassword: '' });
+    await harness.fixture.whenStable(); http.expectNone(() => true);
+  });
+  it('validates current email, Unicode lengths, confirmation and unchanged password with focus', async () => {
+    const { harness, page } = await open(); me().flush({ ok: true, user });
+    page.startSecurity('email'); await harness.fixture.whenStable();
+    page.emailForm.setValue({ newEmail: ' ANA@EXAMPLE.COM ', currentPassword: '' }); page.saveCredentials('email');
+    await harness.fixture.whenStable();
+    expect(page.emailForm.controls.newEmail.hasError('sameEmail')).toBe(true);
+    expect(document.activeElement!.id).toBe('email-newEmail');
+    page.cancelEditing(); page.startSecurity('password'); await harness.fixture.whenStable();
+    page.passwordForm.setValue({ currentPassword: 'abcdefgh', newPassword: 'abcdefgh', confirmPassword: 'abcdefgh' });
+    page.saveCredentials('password'); await harness.fixture.whenStable();
+    expect(page.passwordUnchanged()).toBe(true); expect(document.activeElement!.id).toBe('password-newPassword');
+    for (const size of [8, 20]) {
+      const value = '🔭'.repeat(size); page.passwordForm.setValue({ currentPassword: 'x', newPassword: value, confirmPassword: value });
+      expect(page.passwordForm.valid).toBe(true);
+    }
+    page.passwordForm.controls.confirmPassword.setValue('Otra'); expect(page.passwordMismatch()).toBe(true);
+    page.passwordForm.controls.newPassword.setValue('🔭'.repeat(21)); expect(page.passwordForm.invalid).toBe(true);
+    http.expectNone(() => true);
+  });
+  for (const kind of ['email', 'password'] as const) {
+    it(kind + ' success clears secrets/cart and navigates exactly once with a one-time Login message', async () => {
+      const { harness, page } = await open(); me().flush({ ok: true, user });
+      TestBed.inject(CartService).addProduct('pizza-pepperoni', 2);
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate');
+      page.startSecurity(kind); await harness.fixture.whenStable();
+      if (kind === 'email') page.emailForm.setValue(emailDraft); else page.passwordForm.setValue(passwordDraft);
+      page.saveCredentials(kind); page.saveCredentials(kind); page.cancelEditing(); page.refresh(); page.startEditing();
+      await harness.fixture.whenStable();
+      expect(page.submitting()).toBe(true); expect(page.mode()).toBe(kind);
+      const form = kind === 'email' ? page.emailForm : page.passwordForm;
+      expect(form.disabled).toBe(true);
+      expect((harness.routeNativeElement!.querySelector('.security-cancel') as HTMLButtonElement).disabled).toBe(true);
+      const request = http.expectOne(environment.apiUrl + '/auth/me/' + kind);
+      expect(request.request.body).toEqual(kind === 'email' ? { ...emailDraft, newEmail: 'nueva@example.com' } : passwordDraft);
+      request.flush(credentialsChanged); await harness.fixture.whenStable();
+      expect(TestBed.inject(Router).url).toBe('/login?returnUrl=%2Fmi-cuenta');
+      expect(navigate.mock.calls.filter(call => call[0][0] === '/login').length).toBe(1);
+      expect(harness.routeNativeElement!.querySelector('.auth-feedback')!.textContent).toBe(credentialsChanged.msg);
+      expect(auth.user()).toBeNull(); expect(auth.sessionEnd()).toBeNull();
+      expect(TestBed.inject(CartService).totalQuantity()).toBe(0);
+      expect(page.emailForm.controls.currentPassword.value).toBe('');
+      expect(Object.values(page.passwordForm.getRawValue()).every(value => value === '')).toBe(true);
+      expect(history.state?.credentialsChanged).toBeUndefined();
+      navigate.mockRestore();
+    });
+    for (const status of [400, 403, 409, 413, 429, 500, 503, 0]) {
+      it(kind + ' error ' + status + ' preserves auth, clears passwords and does not retry', async () => {
+        const { harness, page } = await open(); me().flush({ ok: true, user });
+        page.startSecurity(kind);
+        if (kind === 'email') page.emailForm.setValue(emailDraft); else page.passwordForm.setValue(passwordDraft);
+        page.saveCredentials(kind);
+        const req = http.expectOne(environment.apiUrl + '/auth/me/' + kind);
+        if (status === 0) req.error(new ProgressEvent('error'));
+        else req.flush({ msg: 'internal-sensitive' }, { status, statusText: 'Error', headers: { 'Retry-After': '60' } });
+        await harness.fixture.whenStable();
+        expect(auth.user()).toEqual(user); expect(page.mode()).toBe(kind); expect(page.submitting()).toBe(false);
+        expect(page.securityError()).not.toContain('internal-sensitive');
+        expect(page.emailForm.controls.currentPassword.value).toBe('');
+        expect(Object.values(page.passwordForm.getRawValue()).every(value => value === '')).toBe(true);
+        if (kind === 'email') expect(page.emailForm.controls.newEmail.value).toBe(emailDraft.newEmail);
+        expect(page.uncertainResult()).toBe(status === 0 || status >= 500);
+        if (status === 429) expect(page.securityError()).toContain('60');
+        http.expectNone(() => true);
+      });
+    }
+    it(kind + ' expiry removes the editor and has no credential-change confirmation', async () => {
+      const { harness, page } = await open(); me().flush({ ok: true, user });
+      page.startSecurity(kind);
+      if (kind === 'email') page.emailForm.setValue(emailDraft); else page.passwordForm.setValue(passwordDraft);
+      const now = vi.spyOn(Date, 'now').mockReturnValue(auth.authenticationSnapshot()!.expiresAt + 1);
+      try {
+        window.dispatchEvent(new Event('focus')); await harness.fixture.whenStable();
+        expect(TestBed.inject(Router).url).toBe('/login?returnUrl=%2Fmi-cuenta');
+        expect(harness.routeNativeElement!.textContent).not.toContain(credentialsChanged.msg);
+        expect(page.emailForm.controls.currentPassword.value).toBe('');
+        expect(Object.values(page.passwordForm.getRawValue()).every(value => value === '')).toBe(true);
+      } finally { now.mockRestore(); }
+    });
+    it(kind + ' cancels HTTP and clears secrets when leaving, then releases the lock', async () => {
+      const { harness, page } = await open(); me().flush({ ok: true, user });
+      page.startSecurity(kind);
+      if (kind === 'email') page.emailForm.setValue(emailDraft); else page.passwordForm.setValue(passwordDraft);
+      page.saveCredentials(kind); const pending = http.expectOne(environment.apiUrl + '/auth/me/' + kind);
+      await harness.navigateByUrl('/menu');
+      expect(pending.cancelled).toBe(true);
+      expect(page.emailForm.controls.currentPassword.value).toBe('');
+      expect(Object.values(page.passwordForm.getRawValue()).every(value => value === '')).toBe(true);
+      auth.getMe().subscribe(); me().flush({ ok: true, user });
+    });
+  }
+  it('uncertain result offers a safe GET check and a 401 clears auth without false confirmation', async () => {
+    const { harness, page } = await open(); me().flush({ ok: true, user });
+    page.startSecurity('email'); page.emailForm.setValue(emailDraft); page.saveCredentials('email');
+    http.expectOne(environment.apiUrl + '/auth/me/email').error(new ProgressEvent('error'));
+    await harness.fixture.whenStable(); expect(page.uncertainResult()).toBe(true);
+    page.checkAccount(); me().flush({}, { status: 401, statusText: 'Unauthorized' });
+    await harness.fixture.whenStable();
+    expect(auth.user()).toBeNull(); expect(harness.routeNativeElement!.textContent).not.toContain(credentialsChanged.msg);
+  });
+
+  it('Header logout while credentials are pending cancels HTTP and still ends at Home', async () => {
+    const { harness, page } = await open(); me().flush({ ok: true, user });
+    page.startSecurity('email'); page.emailForm.setValue(emailDraft); page.saveCredentials('email');
+    const pending = http.expectOne(environment.apiUrl + '/auth/me/email');
+    const header = TestBed.createComponent(Header); await header.whenStable();
+    (header.nativeElement.querySelector('.logout') as HTMLButtonElement).click();
+    await harness.fixture.whenStable(); await header.whenStable();
+    expect(TestBed.inject(Router).url).toBe('/home'); expect(pending.cancelled).toBe(true);
+    expect(page.emailForm.controls.currentPassword.value).toBe('');
+    expect(auth.sessionEnd()!.reason).toBe('logout');
+  });
+  it('a late credential response cannot close or navigate a replacement session', async () => {
+    const { harness, page } = await open(); me().flush({ ok: true, user });
+    page.startSecurity('password'); page.passwordForm.setValue(passwordDraft); page.saveCredentials('password');
+    const pending = http.expectOne(environment.apiUrl + '/auth/me/password');
+    login({ token: 'replacement', user: { ...user, id: 'b' } });
+    pending.flush(credentialsChanged); await harness.fixture.whenStable();
+    expect(TestBed.inject(Router).url).toBe('/mi-cuenta');
+    expect(auth.authenticationSnapshot()!.token).toBe('replacement');
+    expect(auth.sessionEnd()).toBeNull();
+    expect(Object.values(page.passwordForm.getRawValue()).every(value => value === '')).toBe(true);
+  });
+
+  it('expiration during a credential request cancels it without a false confirmation', async () => {
+    const { harness, page } = await open(); me().flush({ ok: true, user });
+    page.startSecurity('password'); page.passwordForm.setValue(passwordDraft); page.saveCredentials('password');
+    const pending = http.expectOne(environment.apiUrl + '/auth/me/password');
+    const now = vi.spyOn(Date, 'now').mockReturnValue(auth.authenticationSnapshot()!.expiresAt + 1);
+    try {
+      window.dispatchEvent(new Event('focus')); await harness.fixture.whenStable();
+      expect(pending.cancelled).toBe(true);
+      expect(auth.user()).toBeNull();
+      expect(harness.routeNativeElement!.textContent).not.toContain(credentialsChanged.msg);
+      expect(Object.values(page.passwordForm.getRawValue()).every(value => value === '')).toBe(true);
+    } finally { now.mockRestore(); }
+  });
 });

@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import * as argon2 from 'argon2';
-import { isValidEmail, UserModel } from '../models/user.model.js';
+import { isValidEmail, isValidTokenVersion, UserModel } from '../models/user.model.js';
 import { randomBytes } from 'node:crypto';
 import { generateJWT, jwtLifetime } from '../helpers/jwt.helper.js';
 import type { AuthLocals, AuthUser } from '../interfaces/auth.interface.js';
@@ -46,30 +46,39 @@ export async function login(
     return;
   }
   try {
-    const user = await UserModel.findOne({ email: body.email.trim().toLowerCase() }).select('+passwordHash');
+    const user = await UserModel.findOne({ email: body.email.trim().toLowerCase() }).select('+passwordHash +tokenVersion').lean();
     
     if (!dummyHash) throw new Error('Login no inicializado.');
     const validPassword = await argon2.verify(user?.passwordHash ?? await dummyHash, body.password);
     
-    if (!user?.active || !validPassword) {
+    if (!user?.active || !validPassword || !isValidTokenVersion(user.tokenVersion)) {
       response.status(401).json({ 
         ok: false, 
         msg: 'Correo o contraseña incorrectos.' });
       return;
     }
     
-    const token = generateJWT(user.id);
+    // No usar una versión nueva con una contraseña verificada contra un hash anterior.
+    const current = await UserModel.findOne({
+      _id: user._id, active: true, email: user.email,
+      passwordHash: user.passwordHash, tokenVersion: user.tokenVersion,
+    }).select('firstName lastName email phone role').lean();
+    if (!current) {
+      response.status(401).json({ ok: false, msg: 'Correo o contraseña incorrectos.' });
+      return;
+    }
+    const token = generateJWT(user._id.toString(), user.tokenVersion);
     response.status(200).json({
       ok: true, 
       token, 
       expiresIn: jwtLifetime(),
       user: { 
-        id: user.id, 
-        firstName: user.firstName, 
-        lastName: user.lastName, 
-        email: user.email, 
-        phone: user.phone, 
-        role: user.role 
+        id: current._id.toString(),
+        firstName: current.firstName,
+        lastName: current.lastName,
+        email: current.email,
+        phone: current.phone,
+        role: current.role
       },
     });
 
@@ -141,7 +150,8 @@ export async function updateMe(
   };
 
   const authenticatedId = response.locals.authUser?.id;
-  if (!authenticatedId) { unauthorized(); return; }
+  const authenticatedVersion = response.locals.authTokenVersion;
+  if (!authenticatedId || !isValidTokenVersion(authenticatedVersion)) { unauthorized(); return; }
 
   const changes = validateProfileChanges(request.body);
   if (typeof changes === 'string') {
@@ -160,7 +170,7 @@ export async function updateMe(
   try {
     // Volver a comprobar active en la escritura cubre cambios posteriores al middleware.
     const user = await UserModel.findOneAndUpdate(
-      { _id: authenticatedId, active: true },
+      { _id: authenticatedId, active: true, tokenVersion: authenticatedVersion },
       { $set: changes },
       { returnDocument: 'after', runValidators: true, upsert: false },
     ).select('firstName lastName email phone role');
@@ -187,6 +197,179 @@ export async function updateMe(
       msg: unavailable ? 'Servicio temporalmente no disponible.' : 'Error interno del servidor.',
     });
   }
+}
+
+type CredentialRequest = Request<Record<string, string>, unknown, unknown>;
+type CredentialResponse = Response<unknown, AuthLocals>;
+type CredentialKind = 'email' | 'password';
+
+function validateCredentialChanges(body: unknown, kind: CredentialKind):
+  { currentPassword: string; newValue: string } | string {
+  const allowed = kind === 'email' ? ['newEmail', 'currentPassword'] :
+    ['currentPassword', 'newPassword', 'confirmPassword'];
+  
+    if (!isObject(body) || Object.keys(body).length !== allowed.length ||
+      Object.keys(body).some(key => !allowed.includes(key)) ||
+      allowed.some(key => !Object.hasOwn(body, key) || typeof body[key] !== 'string')) {
+    return 'El cuerpo debe contener únicamente los campos requeridos.';
+  }
+
+  // Los tipos se comprueban antes de normalizar. Nunca transformar contraseñas.
+  const currentPassword = body.currentPassword as string;
+  if ([...currentPassword].length < 1 || [...currentPassword].length > 128) {
+    return 'La contraseña actual debe tener entre 1 y 128 caracteres';
+  }
+
+  if (kind === 'email') {
+    const newEmail = (body.newEmail as string).trim().toLowerCase();
+    if (!isValidEmail(newEmail)) return 'El correo electrónico no tiene un formato válido.';
+    return { currentPassword, newValue: newEmail };
+  }
+  const newPassword = body.newPassword as string;
+  if ([...newPassword].length < 8 || [...newPassword].length > 20) {
+    return 'La nueva contraseña debe tener entre 8 y 20 caracteres';
+  }
+
+  if (newPassword !== body.confirmPassword) return 'Las contraseñas no coinciden.';
+  return { currentPassword, newValue: newPassword };
+}
+
+function credentialsUnauthorized(response: CredentialResponse): void {
+  response.setHeader('WWW-Authenticate', 'Bearer');
+  response.status(401).json({ 
+    ok: false, 
+    msg: 'Autenticación requerida o token no válido.' 
+  });
+}
+
+function credentialError(response: CredentialResponse, error: unknown): void {
+  if (isObject(error) && error.code === 11000 && isObject(error.keyPattern) && error.keyPattern.email === 1) {
+    response.status(409).json({ 
+      ok: false, 
+      msg: 'El correo electrónico ya está registrado.' 
+    });
+    return;
+  }
+  if (error instanceof mongoose.Error.ValidationError) {
+    response.status(400).json({ 
+      ok: false, 
+      msg: 'Los datos de las credenciales no son válidos.' 
+    });
+    return;
+  }
+  const unavailable = mongoose.connection.readyState !== 1 ||
+    error instanceof mongoose.mongo.MongoNetworkError || error instanceof mongoose.mongo.MongoServerSelectionError;
+  response.status(unavailable ? 503 : 500).json({
+    ok: false, 
+    msg: unavailable ? 'Servicio temporalmente no disponible.' : 'Error interno del servidor.',
+  });
+}
+
+async function changeCredentials(
+  request: CredentialRequest, response: CredentialResponse, kind: CredentialKind,): Promise<void> {
+  response.setHeader('Cache-Control', 'no-store');
+  
+  const id = response.locals.authUser?.id;
+  const version = response.locals.authTokenVersion;
+  if (!id || !isValidTokenVersion(version)) { credentialsUnauthorized(response); return; }
+  
+  const data = validateCredentialChanges(request.body, kind);
+  if (typeof data === 'string') { 
+    response.status(400).json({ 
+      ok: false, 
+      msg: data 
+    }); 
+    return; 
+  }
+
+  if (mongoose.connection.readyState !== 1) {
+    response.status(503).json({ 
+      ok: false, 
+      msg: 'Servicio temporalmente no disponible.' 
+    });
+    return;
+  }
+
+  try {
+    const user = await UserModel.findById(id).select('+passwordHash +tokenVersion').lean();
+    if (!user?.active || !isValidTokenVersion(user.tokenVersion) || user.tokenVersion !== version ||
+        typeof user.passwordHash !== 'string') {
+      credentialsUnauthorized(response);
+      return;
+    }
+
+    const validPassword = await argon2.verify(user.passwordHash, data.currentPassword);
+    if (!validPassword) {
+      response.status(403).json({ 
+        ok: false, 
+        msg: 'La contraseña actual no es correcta.' 
+      });
+      return;
+    }
+
+    if ((kind === 'email' && data.newValue === user.email) ||
+        (kind === 'password' && data.newValue === data.currentPassword)) {
+      response.status(400).json({ 
+        ok: false, 
+        msg: kind === 'email'
+        ? 'El nuevo correo debe ser diferente del actual.' : 'La nueva contraseña debe ser diferente de la actual.' 
+      });
+      return;
+    }
+
+    // $inc no ejecuta validadores de actualización: comprobar el límite explícitamente.
+    if (version === Number.MAX_SAFE_INTEGER) {
+      response.status(409).json({ 
+        ok: false, 
+        msg: 'No se pudo aplicar el cambio por un conflicto de la cuenta.' 
+      });
+      return;
+    }
+    
+    if (kind === 'email' && await UserModel.exists({ email: data.newValue })) {
+      response.status(409).json({ 
+        ok: false, 
+        msg: 'El correo electrónico ya está registrado.' 
+      });
+      return;
+    }
+    
+    const changes = kind === 'email' ? { email: data.newValue } : {
+      passwordHash: await argon2.hash(data.newValue, {
+        type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1,
+      }),
+    };
+    
+    const updated = await UserModel.findOneAndUpdate({
+      _id: id, active: true, tokenVersion: version, passwordHash: user.passwordHash, email: user.email,
+    }, { $set: changes, $inc: { tokenVersion: 1 } }, {
+      returnDocument: 'after', runValidators: true, upsert: false,
+    }).select('_id');
+    
+    if (!updated) {
+      const current = await UserModel.findById(id).select('active +tokenVersion').lean();
+      if (!current?.active || !isValidTokenVersion(current.tokenVersion) || current.tokenVersion !== version) {
+        credentialsUnauthorized(response);
+      } else {
+        response.status(409).json({ ok: false, msg: 'La cuenta cambió durante la operación. Vuelve a consultar tus datos.' });
+      }
+      return;
+    }
+
+    // Alcance local: este cambio no verifica un nuevo email (notificacion).
+    response.status(200).json({
+      ok: true, 
+      msg: 'Credenciales actualizadas correctamente. Inicia sesión nuevamente.',
+    });
+  } catch (error: unknown) { credentialError(response, error); }
+}
+
+export async function changeEmail(request: CredentialRequest, response: CredentialResponse): Promise<void> {
+  await changeCredentials(request, response, 'email');
+}
+
+export async function changePassword(request: CredentialRequest, response: CredentialResponse): Promise<void> {
+  await changeCredentials(request, response, 'password');
 }
 
 function validateRegistration(body: unknown): RegistrationData | string {

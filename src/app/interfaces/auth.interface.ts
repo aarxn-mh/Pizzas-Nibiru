@@ -21,3 +21,16 @@ export interface UpdateProfileRequest {
   lastName?: string;
   phone?: string;
 }
+
+export interface ChangeEmailRequest {
+  newEmail: string;
+  currentPassword: string;
+}
+
+export interface ChangePasswordRequest {
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
+}
+
+export interface ChangeCredentialsResponse { ok: true; msg: string; }

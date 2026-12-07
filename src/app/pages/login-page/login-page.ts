@@ -1,4 +1,4 @@
-import { Component, DestroyRef, ElementRef, inject, signal } from '@angular/core';
+import { afterNextRender, Component, DestroyRef, ElementRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -29,7 +29,18 @@ export class LoginPage {
   readonly feedback = signal('');
 
   constructor() {
-    if (this.router.currentNavigation()?.extras.state?.['registrationSuccess'] === true ||
+    const window = this.element.nativeElement.ownerDocument.defaultView;
+    if (this.router.currentNavigation()?.extras.state?.['credentialsChanged'] === true || window?.history.state?.credentialsChanged === true) {
+      this.feedback.set('Credenciales actualizadas correctamente. Inicia sesión nuevamente.');
+      // Consumir solo la bandera inocua; conservar URL, retorno y estado de Router.
+      afterNextRender(() => {
+        const state = window?.history.state;
+        if (state?.credentialsChanged === true) {
+          const { credentialsChanged: _confirmation, ...remaining } = state;
+          window?.history.replaceState(remaining, '');
+        }
+      });
+    } else if (this.router.currentNavigation()?.extras.state?.['registrationSuccess'] === true ||
         this.element.nativeElement.ownerDocument.defaultView?.history.state?.registrationSuccess === true) {
       this.feedback.set('Cuenta creada correctamente. Ya puedes iniciar sesión.');
     }
