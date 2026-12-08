@@ -9,6 +9,8 @@ import { publicProductRouter, adminProductRouter } from '../routes/product.route
 import { adminUserRouter } from '../routes/user.routes.js';
 import { adminCouponRouter } from '../routes/coupon.routes.js';
 import { checkoutRouter } from '../routes/checkout.routes.js';
+import { orderRouter } from '../routes/order.routes.js';
+import { OrderModel } from './order.model.js';
 import { UserModel } from './user.model.js';
 import { CategoryModel } from './category.model.js';
 import { ProductModel } from './product.model.js';
@@ -39,7 +41,7 @@ export class Server {
 
   private middlewares(): void {
     this.app.use(cors({ origin: this.origin }));
-    this.app.use(['/api/auth/login', '/api/auth/me', '/api/admin/categories', '/api/admin/products', '/api/admin/users', '/api/admin/coupons', '/api/checkout'], (_request, response, next) => {
+    this.app.use(['/api/auth/login', '/api/auth/me', '/api/admin/categories', '/api/admin/products', '/api/admin/users', '/api/admin/coupons', '/api/checkout', '/api/orders'], (_request, response, next) => {
       response.setHeader('Cache-Control', 'no-store');
       next();
     });
@@ -60,6 +62,7 @@ export class Server {
     this.app.use('/api/admin/users', adminUserRouter);
     this.app.use('/api/admin/coupons', adminCouponRouter);
     this.app.use('/api/checkout', checkoutRouter);
+    this.app.use('/api/orders', orderRouter);
   }
 
   private errorHandlers(): void {
@@ -136,6 +139,7 @@ export class Server {
       throw new Error('No se pudo inicializar el modelo de cupones y su índice de código.');
     }
     
+    await OrderModel.init();
     return new Promise((resolve, reject) => {
       const httpServer = this.app.listen(this.port);
       httpServer.once('error', () => {

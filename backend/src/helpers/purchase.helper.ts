@@ -1,9 +1,9 @@
 import { Types } from 'mongoose';
-import type { CheckoutIssue, CheckoutQuoteRequest, PurchaseCoupon, PurchaseEvaluation, PurchaseProduct } from '../interfaces/checkout.interface.js';
-import { ProductModel, isAllowedProductImage, isValidPriceCents } from '../models/product.model.js';
+import type { CheckoutIssue, CheckoutQuoteRequest, CheckoutQuoteResponse, QuoteCoupon, PurchaseCoupon, PurchaseEvaluation, PurchaseProduct } from '../interfaces/checkout.interface.js';
+import { ProductModel, centsToPrice, isAllowedProductImage, isValidPriceCents } from '../models/product.model.js';
 import { CategoryModel } from '../models/category.model.js';
 import { CouponModel } from '../models/coupon.model.js';
-import { calculateCouponDiscount, isCanonicalDate, isMoneyCents, isValidCoupon, normalizeCouponCode } from './coupon.helper.js';
+import { calculateCouponDiscount, discountUnitsToValue, moneyCentsToAmount, isCanonicalDate, isMoneyCents, isValidCoupon, normalizeCouponCode } from './coupon.helper.js';
 
 type FailureKind = 'INVALID_REQUEST' | 'CART_UNAVAILABLE' | 'AMOUNT_OUT_OF_RANGE' | 'INVALID_DATA';
 export class PurchaseError extends Error {
@@ -168,4 +168,18 @@ export async function evaluatePurchase(body: unknown, clock: () => Date = () => 
   const products = await loadPurchaseProducts(selection);
   const coupon = await loadPurchaseCoupon(selection.couponCode);
   return calculatePurchase(selection, products, coupon, clock());
+}
+
+export function toCheckoutQuoteResponse(evaluation: PurchaseEvaluation): CheckoutQuoteResponse {
+    const coupon = evaluation.coupon;
+    const publicCoupon: QuoteCoupon = coupon.status === 'APPLIED' ? {
+      status: 'APPLIED', code: coupon.data.code, discountType: coupon.data.discountType,
+      value: discountUnitsToValue(coupon.data.discountType, coupon.data.valueUnits),
+    } : coupon.status === 'REJECTED' ? { status: 'REJECTED', code: coupon.code, reason: coupon.reason, msg: coupon.msg } : { status: 'NONE' };
+    return { ok: true, evaluatedAt: evaluation.evaluatedAt.toISOString(), quote: {
+      currency: 'MXN', items: evaluation.lines.map(line => ({ productId: line.productId, name: line.name,
+        image: line.image, quantity: line.quantity, unitPrice: centsToPrice(line.priceCents), lineSubtotal: centsToPrice(line.lineSubtotalCents) })),
+      subtotal: centsToPrice(evaluation.subtotalCents), discount: moneyCentsToAmount(evaluation.discountCents),
+      total: moneyCentsToAmount(evaluation.totalCents), coupon: publicCoupon,
+    } };
 }

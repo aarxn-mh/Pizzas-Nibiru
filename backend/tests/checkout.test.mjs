@@ -1,6 +1,6 @@
 import { after, before, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import { Server } from '../dist/models/server.js';
@@ -8,6 +8,7 @@ import { UserModel } from '../dist/models/user.model.js';
 import { ProductModel } from '../dist/models/product.model.js';
 import { CategoryModel } from '../dist/models/category.model.js';
 import { CouponModel } from '../dist/models/coupon.model.js';
+import { OrderModel } from '../dist/models/order.model.js';
 import { normalizePurchaseSelection, calculatePurchase, evaluatePurchase, PurchaseError } from '../dist/helpers/purchase.helper.js';
 import { validateClientRole } from '../dist/middlewares/validate-client-role.middleware.js';
 
@@ -402,11 +403,15 @@ describe('Cotización HTTP con MongoDB real aislado', { concurrency: false }, ()
       return Promise.all(collections.sort((a, b) => a.name.localeCompare(b.name)).map(async collection =>
         ({ name: collection.name, documents: await mongoose.connection.db.collection(collection.name).find({}).sort({ _id: 1 }).toArray() })));
     };
+    // Un pedido previo no debe cambiar al cotizar, incluidos sus datos históricos.
+    await OrderModel.create({ user: client.id, items: [{ product: idA, name: 'Pizza de prueba', image: '/images/home/category-pizza.png',
+      quantity: 1, unitPriceCents: 19990, lineSubtotalCents: 19990 }], subtotalCents: 19990, discountCents: 0, totalCents: 19990,
+      deliveryType: 'PICKUP', paymentMethod: 'CASH', status: 'PENDING', createdAt: new Date(), idempotencyKey: randomUUID(), requestHash: '0'.repeat(64) });
     const before = await snapshot();
     for (const body of [selection(), selection({ couponCode: 'NIBIRU10' }), selection({ couponCode: 'NOEXISTE' })]) {
       assert.equal((await send(root, { body })).status, 200);
     }
-    assert.deepEqual(await snapshot(), before); assert.ok(!before.some(collection => /orders|quotes|carts|reservations/i.test(collection.name)));
+    assert.deepEqual(await snapshot(), before); assert.ok(!before.some(collection => /quotes|carts|reservations/i.test(collection.name)));
   });
   it('solo POST quote está registrado y health sigue disponible', async () => {
     assert.equal((await send(root, { method: 'GET' })).status, 404);

@@ -1,7 +1,7 @@
 import { Component, DestroyRef, ElementRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { finalize } from 'rxjs';
 import { AuthService, authErrorMessage } from '../../services/auth.service';
 import { normalizedEmail, passwordsMatch, trimmedRequired, unicodeLength } from '../../validators/auth.validators';
@@ -18,6 +18,7 @@ export class RegisterPage {
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   private readonly destroyRef = inject(DestroyRef);
   readonly submitting = signal(false);
   readonly form = new FormGroup({
@@ -29,6 +30,11 @@ export class RegisterPage {
     confirmPassword: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
   }, { validators: passwordsMatch });
   readonly feedback = signal('');
+  get returnQuery(): { returnUrl: string } | null {
+    const values = this.route.snapshot.queryParamMap.getAll('returnUrl');
+    return values.length === 1 && ['/mi-cuenta', '/carrito', '/admin/categorias', '/admin/productos', '/admin/usuarios', '/admin/cupones', '/checkout'].includes(values[0]!)
+      ? { returnUrl: values[0]! } : null;
+  }
 
   constructor() {
     this.form.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.feedback.set(''));
@@ -66,7 +72,7 @@ export class RegisterPage {
     ).subscribe({
       next: () => {
         this.form.reset({}, { emitEvent: false });
-        void this.router.navigateByUrl('/login', { state: { registrationSuccess: true } });
+        void this.router.navigate(['/login'], { queryParams: this.returnQuery, state: { registrationSuccess: true } });
       },
       error: (error: unknown) => this.feedback.set(authErrorMessage(error)),
     });

@@ -1,10 +1,8 @@
 import type { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import type { AuthLocals } from '../interfaces/auth.interface.js';
-import type { CheckoutResponse, QuoteCoupon } from '../interfaces/checkout.interface.js';
-import { evaluatePurchase, PurchaseError } from '../helpers/purchase.helper.js';
-import { centsToPrice } from '../models/product.model.js';
-import { discountUnitsToValue, moneyCentsToAmount } from '../helpers/coupon.helper.js';
+import type { CheckoutResponse } from '../interfaces/checkout.interface.js';
+import { evaluatePurchase, PurchaseError, toCheckoutQuoteResponse } from '../helpers/purchase.helper.js';
 import { UserModel } from '../models/user.model.js';
 
 type QuoteResponse = Response<CheckoutResponse, AuthLocals>;
@@ -31,17 +29,7 @@ export async function quoteCheckout(request: Request<Record<string, string>, Che
       return;
     }
 
-    const coupon = evaluation.coupon;
-    const publicCoupon: QuoteCoupon = coupon.status === 'APPLIED' ? {
-      status: 'APPLIED', code: coupon.data.code, discountType: coupon.data.discountType,
-      value: discountUnitsToValue(coupon.data.discountType, coupon.data.valueUnits),
-    } : coupon.status === 'REJECTED' ? { status: 'REJECTED', code: coupon.code, reason: coupon.reason, msg: coupon.msg } : { status: 'NONE' };
-    response.status(200).json({ ok: true, evaluatedAt: evaluation.evaluatedAt.toISOString(), quote: {
-      currency: 'MXN', items: evaluation.lines.map(line => ({ productId: line.productId, name: line.name,
-        image: line.image, quantity: line.quantity, unitPrice: centsToPrice(line.priceCents), lineSubtotal: centsToPrice(line.lineSubtotalCents) })),
-      subtotal: centsToPrice(evaluation.subtotalCents), discount: moneyCentsToAmount(evaluation.discountCents),
-      total: moneyCentsToAmount(evaluation.totalCents), coupon: publicCoupon,
-    } });
+    response.status(200).json(toCheckoutQuoteResponse(evaluation));
 
   } catch (error: unknown) {
     

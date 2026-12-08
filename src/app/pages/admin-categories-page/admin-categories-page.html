@@ -3,6 +3,7 @@
     <a routerLink="/admin/categorias" aria-current="page">Categorías</a>
     <a routerLink="/admin/productos">Productos</a>
     <a routerLink="/admin/usuarios">Usuarios</a>
+    <a routerLink="/admin/cupones">Cupones</a>
   </nav>
   <div class="heading">
     <div><p class="eyebrow">Pizzas Nibiru · Administración</p><h1 id="admin-title">Administración de categorías</h1>
@@ -54,7 +55,7 @@
               <li><article class="category-row">
                 <img [src]="category.image" alt="" width="80" height="80">
                 <div class="copy"><h3>{{ category.name }}</h3><p>{{ category.description }}</p>
-                  <span class="state" [class.inactive]="!category.active">{{ category.active ? 'Activa' : 'Inactiva' }}</span></div>
+                  <span class="state" [class.inactive]="!category.active">{{ category.active ? '◉ Activa' : '◉ Inactiva' }}</span></div>
                 <div class="row-actions">
                   <button class="secondary edit-category" type="button" (click)="edit(category)" [disabled]="!canChooseAction()" [attr.aria-label]="'Editar ' + category.name">Editar</button>
                   @if (category.active) {

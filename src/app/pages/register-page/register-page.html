@@ -60,6 +60,6 @@
       <button class="auth-submit" type="submit" [disabled]="submitting()">{{ submitting() ? 'Enviando...' : 'Crear cuenta' }}</button>
       <p class="auth-feedback" role="status" aria-live="polite" aria-atomic="true">{{ feedback() }}</p>
     </form>
-    <p class="auth-switch">¿Ya tienes cuenta? <a routerLink="/login">Ir al inicio de sesión</a></p>
+    <p class="auth-switch">¿Ya tienes cuenta? <a routerLink="/login" [queryParams]="returnQuery">Ir al inicio de sesión</a></p>
   </section>
 </div>

@@ -66,13 +66,23 @@ describe('CartPage HTTP', () => {
     const { harness } = await open(); const cart = TestBed.inject(CartService); cart.addProduct(product.id, 2); await harness.fixture.whenStable();
     (harness.routeNativeElement!.querySelector('.quantity-control button:last-child') as HTMLButtonElement).click(); await harness.fixture.whenStable();
     expect(cart.totalQuantity()).toBe(3); (harness.routeNativeElement!.querySelector('.continue-button') as HTMLButtonElement).click();
-    await harness.fixture.whenStable(); expect(TestBed.inject(Router).url).toBe('/login?returnUrl=%2Fcarrito'); expect(cart.totalQuantity()).toBe(3);
+    await harness.fixture.whenStable(); expect(TestBed.inject(Router).url).toBe('/login?returnUrl=%2Fcheckout'); expect(cart.totalQuantity()).toBe(3);
   });
-  it('disables guest continuation with pending prices or incidents and keeps client checkout pending', async () => {
+  it('conserva bloqueos por precios pendientes o incidencias también para clientes', async () => {
     const { harness, page } = await open(); const cart = TestBed.inject(CartService); cart.addProduct(product.id); page.refresh(); await harness.fixture.whenStable();
     expect((harness.routeNativeElement!.querySelector('.continue-button') as HTMLButtonElement).disabled).toBe(true);
     finish([{ ...product, available: false }]); await harness.fixture.whenStable(); expect(cart.canContinue()).toBe(false);
     page.continueOrder(); expect(TestBed.inject(Router).url).toBe('/carrito');
-    login(); await harness.fixture.whenStable(); expect(harness.routeNativeElement!.querySelector('.continue-button')).toBeNull(); expect(harness.routeNativeElement!.textContent).toContain('checkout están pendientes');
+    login(); await harness.fixture.whenStable(); expect((harness.routeNativeElement!.querySelector('.continue-button') as HTMLButtonElement).disabled).toBe(true);
+    expect(harness.routeNativeElement!.textContent).not.toContain('checkout están pendientes');
+  });
+  it('cliente continúa a Checkout después del guard sin modificar cantidades', async () => {
+    const { harness, page } = await open(); select(); page.continueOrder(); await new Promise(resolve => setTimeout(resolve, 0));
+    http.expectOne(api + '/auth/me').flush({ ok: true, user: TestBed.inject(AuthService).user() }); await harness.fixture.whenStable();
+    const request = http.expectOne(api + '/checkout/quote'); expect(request.request.body.items.map((item: any) => item.quantity)).toEqual([2, 1]);
+    request.flush({ ok: true, evaluatedAt: '2027-01-15T00:00:00.000Z', quote: { currency: 'MXN', items: [product, notFeatured].map((p, i) =>
+      ({ productId: p.id, quantity: i === 0 ? 2 : 1, name: p.name, image: p.image, unitPrice: p.price, lineSubtotal: p.price * (i === 0 ? 2 : 1) })),
+      subtotal: 567, discount: 0, total: 567, coupon: { status: 'NONE' } } }); await harness.fixture.whenStable();
+    expect(TestBed.inject(Router).url).toBe('/checkout'); expect(TestBed.inject(CartService).totalQuantity()).toBe(3);
   });
 });

@@ -89,11 +89,13 @@
         </div>
         <section class="checkout-note" aria-labelledby="checkout-title">
           <h3 id="checkout-title">Continuación al pedido</h3>
-          <p>El registro de pedidos y checkout están pendientes. Este resumen no confirma ninguna compra.</p>
+          <p>Revisa la entrega, el pago y los cupones antes de registrar tu pedido. Este resumen no confirma ninguna compra.</p>
+          @if (checkoutUnavailable) { <p role="alert">No fue posible verificar el acceso a Finalizar pedido. Inténtalo nuevamente.</p> }
+          @if (tooManyLines()) { <p role="alert">La cotización admite hasta 100 productos distintos por solicitud. Ajusta la selección; no se ha eliminado ningún producto.</p> }
           @if (!auth.isAuthenticated()) {
             <p>Al continuar, inicia sesión como cliente. Tu selección se conserva; todavía no se confirma ningún pedido.</p>
-            <button class="continue-button" type="button" [disabled]="!cart.canContinue()" (click)="continueOrder()">Continuar pedido</button>
           }
+          <button class="continue-button" type="button" [disabled]="!canContinue()" (click)="continueOrder()">Continuar pedido</button>
           <span>Sin registro de pedido</span>
         </section>
       </aside>

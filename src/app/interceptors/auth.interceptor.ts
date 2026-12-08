@@ -50,6 +50,20 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     const userSuffix = destination.pathname.slice(users.length + 1);
     const userItem = destination.pathname.startsWith(users + '/') && /^[a-f\d]{24}$/i.test(userSuffix) &&
       ['GET', 'PATCH', 'DELETE'].includes(req.method) && query.length === 0;
+
+    const coupons = `${api.pathname.replace(/\/$/, '')}/admin/coupons`;
+    const couponQuery = new Set(query.map(([key]) => key)).size === query.length && query.every(([key, value]) => {
+      if (key === 'q') return [...value.trim()].length >= 1 && [...value.trim()].length <= 100;
+      if (key === 'discountType') return ['PERCENTAGE', 'FIXED_AMOUNT'].includes(value);
+      if (key === 'status') return ['INACTIVE', 'SCHEDULED', 'EXPIRED', 'CURRENT'].includes(value);
+      return key === 'active' && ['true', 'false'].includes(value);
+    });
+    
+    const couponList = destination.pathname === coupons &&
+      ((req.method === 'GET' && couponQuery) || (req.method === 'POST' && query.length === 0));
+    const couponSuffix = destination.pathname.slice(coupons.length + 1);
+    const couponItem = destination.pathname.startsWith(coupons + '/') && /^[a-f\d]{24}$/i.test(couponSuffix) &&
+      ['GET', 'PATCH', 'DELETE'].includes(req.method) && query.length === 0;
     
       // Comparar también la ruta escrita evita que URL normalice segmentos .. antes de autorizar.
     const writtenPath = req.url.split(/[?#]/, 1)[0]!.replace(/^[a-z][a-z\d+.-]*:\/\/[^/]+/i, '');
@@ -58,8 +72,12 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     
     const protectedOperation = (destination.pathname === me && ['GET', 'PATCH'].includes(req.method)) ||
       (req.method === 'PATCH' && [me + '/email', me + '/password'].includes(destination.pathname));
+    const checkoutQuote = req.method === 'POST' && query.length === 0 &&
+      destination.pathname === `${api.pathname.replace(/\/$/, '')}/checkout/quote`;
+    const createOrder = req.method === 'POST' && query.length === 0 &&
+      destination.pathname === `${api.pathname.replace(/\/$/, '')}/orders`;
     allowed = ['http:', 'https:'].includes(destination.protocol) && !destination.username && !destination.password &&
-      destination.origin === api.origin && !destination.hash && unmodifiedPath && (protectedOperation || adminList || adminItem || productList || productItem || userList || userItem);
+      destination.origin === api.origin && !destination.hash && unmodifiedPath && (protectedOperation || checkoutQuote || createOrder || adminList || adminItem || productList || productItem || userList || userItem || couponList || couponItem);
   } catch { /* Una URL ajena o inválida no recibe nuestras credenciales. */ }
   
   if (!allowed || req.headers.has('Authorization')) return next(req);

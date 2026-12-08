@@ -1,0 +1,169 @@
+<div class="checkout-page container">
+  <a class="back-link" routerLink="/carrito">← Volver al carrito</a>
+  <header class="page-heading">
+    <p class="eyebrow">PIZZAS NIBIRU <span>Tu pedido, a tu manera</span></p>
+    <h1>Finalizar pedido</h1>
+    <p>Revisa tus productos, elige cómo recibirlos y comprueba el total con el restaurante.</p>
+  </header>
+
+  @if (orders.attempt(); as attempt) {
+    @if (attempt.phase !== 'confirmed') {
+      <section class="order-notice" role="status" aria-live="polite" [attr.aria-busy]="attempt.phase === 'pending'">
+        <p>{{ attempt.message }}</p>
+        @if (attempt.phase === 'uncertain') { <button class="update-button" type="button" (click)="retryOrder()">Comprobar el mismo pedido</button> }
+      </section>
+    }
+  }
+  @if (receipt(); as order) {
+    <section class="card receipt" aria-labelledby="order-registered-title">
+      <p class="receipt-success" role="status">✓ Registro completado</p>
+      <h2 id="order-registered-title">¡Pedido registrado!</h2>
+      <p><strong>Pedido:</strong> {{ order.id }}</p>
+      <p><strong>Estado:</strong> {{ order.status === 'PENDING' ? 'Pendiente' : order.status }}</p>
+      @if (order.status === 'PENDING') { <p>Pendiente de aceptación del restaurante</p> }
+      <p><time [attr.datetime]="order.createdAt">{{ orderDate(order.createdAt) }}</time> · Ciudad de México</p>
+      <ul class="quote-lines">
+        @for (line of order.items; track line.productId) {
+          <li class="quote-line"><img [src]="line.image" alt="" width="64" height="64">
+            <div><h3>{{ line.name }}</h3><p>{{ line.quantity }} unidades · {{ line.unitPrice | currency:'MXN':'symbol':'1.2-2':'es-MX' }} por unidad</p></div>
+            <strong class="line-amount">{{ line.lineSubtotal | currency:'MXN':'symbol':'1.2-2':'es-MX' }}</strong>
+          </li>
+        }
+      </ul>
+      <dl class="totals">
+        <div><dt>Subtotal</dt><dd>{{ order.subtotal | currency:'MXN':'symbol':'1.2-2':'es-MX' }}</dd></div>
+        @if (order.coupon) { <div><dt>Cupón aplicado</dt><dd>{{ order.coupon.code }}</dd></div> }
+        <div><dt>Descuento</dt><dd>{{ order.discount | currency:'MXN':'symbol':'1.2-2':'es-MX' }}</dd></div>
+        <div class="total"><dt>Total MXN</dt><dd>{{ order.total | currency:'MXN':'symbol':'1.2-2':'es-MX' }}</dd></div>
+        <div><dt>Entrega</dt><dd>{{ order.deliveryType === 'DELIVERY' ? 'Entrega a domicilio' : 'Recoger en restaurante' }}</dd></div>
+        @if (order.deliveryType === 'DELIVERY') { <div><dt>Dirección</dt><dd>{{ order.address }}</dd></div> }
+        <div><dt>Método de pago</dt><dd>Efectivo al recibir el pedido</dd></div>
+      </dl>
+      <a class="button" routerLink="/menu" (click)="orders.dismissConfirmed()">Regresar al menú</a>
+    </section>
+  } @else if (customer(); as user) {
+    @if (!cart.items().length) {
+      <section class="empty-card" aria-labelledby="empty-checkout-title">
+        <h2 id="empty-checkout-title">Tu carrito está vacío</h2>
+        <p>Agrega productos del menú para preparar tu pedido.</p>
+        <a class="button" routerLink="/menu">Explorar el menú</a>
+      </section>
+    } @else {
+      <div class="checkout-grid">
+        <div class="details-column">
+          <section class="card" aria-labelledby="customer-title">
+            <p class="step-label">01 · Tus datos</p>
+            <h2 id="customer-title">Información del cliente</h2>
+            <dl class="customer-data">
+              <div><dt>Nombre</dt><dd>{{ user.firstName }} {{ user.lastName }}</dd></div>
+              <div><dt>Correo electrónico</dt><dd>{{ user.email }}</dd></div>
+              <div><dt>Teléfono</dt><dd>{{ user.phone }}</dd></div>
+            </dl>
+          </section>
+
+          <form class="card" [formGroup]="deliveryForm">
+            <p class="step-label">02 · Entrega y pago</p>
+            <fieldset>
+              <legend>¿Cómo quieres recibir tu pedido?</legend>
+              <div class="delivery-options">
+                <label class="delivery-option" [class.selected]="deliveryType() === 'PICKUP'">
+                  <input type="radio" formControlName="deliveryType" value="PICKUP">
+                  <span><strong>Recoger en restaurante</strong><small>Pasaré por mi pedido</small></span>
+                </label>
+                <label class="delivery-option" [class.selected]="deliveryType() === 'DELIVERY'">
+                  <input type="radio" formControlName="deliveryType" value="DELIVERY">
+                  <span><strong>Entrega a domicilio</strong><small>Recibiré mi pedido</small></span>
+                </label>
+              </div>
+              @if (deliveryType() === 'DELIVERY') {
+                <div class="address-field">
+                  <label for="checkout-address">Dirección de entrega <span>(obligatoria)</span></label>
+                  <textarea id="checkout-address" formControlName="address" rows="4" autocomplete="street-address" required
+                    [attr.aria-invalid]="addressError()" [attr.aria-describedby]="addressError() ? 'checkout-address-error' : 'checkout-address-help'"></textarea>
+                  <p class="help" id="checkout-address-help">Escribe la dirección donde recibirás tu pedido.</p>
+                  @if (addressError()) { <p class="field-error" id="checkout-address-error">Escribe una dirección de entrega válida, de hasta 500 caracteres.</p> }
+                </div>
+              }
+            </fieldset>
+            <fieldset class="payment-field">
+              <legend>Método de pago</legend>
+              <label class="cash-option"><input type="radio" formControlName="paymentMethod" value="CASH">
+                <span>{{ deliveryType() === 'DELIVERY' ? 'Efectivo al recibir' : 'Efectivo al recoger' }}</span>
+              </label>
+              <p class="help">Pagarás cuando recibas tu pedido.</p>
+            </fieldset>
+          </form>
+          <p class="informative-note">La cotización es informativa. Los precios y la disponibilidad se comprobarán nuevamente antes de registrar el pedido.</p>
+        </div>
+
+        <aside class="summary card" aria-labelledby="summary-title" [attr.aria-busy]="pending()">
+          <div class="summary-heading"><h2 id="summary-title">Resumen de compra</h2><span>{{ cart.totalQuantity() }} unidades</span></div>
+          <div class="summary-content">
+            <div class="status-message" role="status" aria-live="polite" aria-atomic="true">
+              @if (pending()) { <p>{{ state().message }}</p> }
+              @else if (state().phase === 'ready') { <p>Cotización comprobada con el restaurante.</p> }
+              @else if (state().phase === 'stale') { <p>{{ state().message }}</p> }
+            </div>
+            @if (state().phase === 'error' || state().phase === 'issues') {
+              <p class="error-message" role="alert">{{ state().message }}</p>
+            }
+            @if (state().priceChanged && quote()) {
+              <p class="price-notice" role="status">El precio de uno o más productos cambió. Estos son los importes actualizados por el restaurante.</p>
+            }
+
+            <ul class="quote-lines">
+              @for (line of displayLines(); track line.productId) {
+                <li class="quote-line">
+                  @if (line.image) { <img [src]="line.image" alt="" width="64" height="64"> }
+                  <div class="line-information">
+                    <h3>{{ line.name }}</h3>
+                    <p>{{ line.quantity }} unidades</p>
+                    @if (line.unitPrice !== null) { <p class="unit-price">{{ line.unitPrice | currency:'MXN':'symbol':'1.2-2':'es-MX' }} por unidad</p> }
+                    @if (lineIssue(line.productId)) { <p class="field-error">{{ lineIssue(line.productId) }}</p> }
+                  </div>
+                  <strong class="line-amount">{{ line.lineSubtotal !== null ? (line.lineSubtotal | currency:'MXN':'symbol':'1.2-2':'es-MX') : 'Por confirmar' }}</strong>
+                </li>
+              } @empty { <li>No hay productos para cotizar.</li> }
+            </ul>
+            <a class="edit-link" routerLink="/carrito">Editar productos y cantidades</a>
+
+            <form class="coupon-form" [formGroup]="couponForm" (ngSubmit)="applyCoupon()">
+              <label for="checkout-coupon">¿Tienes un cupón?</label>
+              <div class="coupon-control">
+                <input id="checkout-coupon" type="text" formControlName="code" autocomplete="off" autocapitalize="characters" spellcheck="false"
+                  placeholder="Código del cupón" [attr.aria-invalid]="couponForm.controls.code.invalid && couponForm.controls.code.touched"
+                  aria-describedby="checkout-coupon-help checkout-coupon-result">
+                <button type="submit" [disabled]="pending() || tooManyLines()">Aplicar</button>
+              </div>
+              <p class="help" id="checkout-coupon-help">De 3 a 30 letras y números, sin espacios interiores.</p>
+              @if (couponForm.controls.code.invalid && couponForm.controls.code.touched) { 
+                <p class="field-error">Escribe un código válido.</p> 
+              }
+              <div id="checkout-coupon-result" role="status" aria-live="polite">
+                @if (quote(); as response) {
+                  @switch (response.quote.coupon.status) {
+                    @case ('NONE') { <p class="help">Sin cupón aplicado.</p> }
+                    @case ('APPLIED') { <p class="coupon-success">Cupón {{ response.quote.coupon.code }} aplicado.</p> }
+                    @case ('REJECTED') { <p class="field-error">{{ response.quote.coupon.msg }} Corrige o retira el código.</p> }
+                  }
+                }
+              </div>
+              @if (couponForm.controls.code.value) { <button class="text-button" type="button" (click)="removeCoupon()">Retirar cupón</button> }
+            </form>
+
+            <dl class="totals">
+              <div><dt>Subtotal</dt><dd>{{ quote() ? (quote()!.quote.subtotal | currency:'MXN':'symbol':'1.2-2':'es-MX') : 'Por confirmar' }}</dd></div>
+              <div><dt>Descuento</dt><dd>{{ quote() ? (quote()!.quote.discount | currency:'MXN':'symbol':'1.2-2':'es-MX') : 'Por confirmar' }}</dd></div>
+              <div class="total"><dt>Total <small>MXN</small></dt><dd>{{ quote() ? (quote()!.quote.total | currency:'MXN':'symbol':'1.2-2':'es-MX') : 'Por confirmar' }}</dd></div>
+            </dl>
+            @if (quote(); as response) { <p class="help">Comprobada: {{ response.evaluatedAt | date:'dd/MM/yyyy HH:mm:ss' }}</p> }
+            <button class="update-button" type="button" (click)="updateQuote()" [disabled]="pending() || tooManyLines()">{{ pending() ? 'Comprobando…' : 'Actualizar cotización' }}</button>
+            <button class="confirm-button" type="button" [disabled]="!canConfirm()" (click)="confirmOrder()">{{ orders.attempt()?.phase === 'pending' ? 'Registrando pedido…' : 'Confirmar pedido' }}</button>
+          </div>
+        </aside>
+      </div>
+    }
+  } @else {
+    <section class="empty-card" role="status"><h2>Se requiere una sesión de cliente</h2><p>Comprueba tu sesión para continuar con el pedido.</p></section>
+  }
+</div>

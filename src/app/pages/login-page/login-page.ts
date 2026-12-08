@@ -27,6 +27,11 @@ export class LoginPage {
     password: new FormControl('', { nonNullable: true, validators: [Validators.required, unicodeLength(1, 128)] }),
   });
   readonly feedback = signal('');
+  get returnUrl(): string | null {
+    const values = this.route.snapshot.queryParamMap.getAll('returnUrl');
+    return values.length === 1 && ['/mi-cuenta', '/carrito', '/admin/categorias', '/admin/productos', '/admin/usuarios', '/admin/cupones', '/checkout'].includes(values[0]!) ? values[0]! : null;
+  }
+  get returnQuery(): { returnUrl: string } | null { const value = this.returnUrl; return value ? { returnUrl: value } : null; }
 
   constructor() {
     const window = this.element.nativeElement.ownerDocument.defaultView;
@@ -100,10 +105,8 @@ export class LoginPage {
         if (this.auth.isCurrent(generation)) {
           this.form.controls.password.reset('', { emitEvent: false });
           // Una lista cerrada y un único valor evitan destinos externos o ambiguos.
-          const destinations = this.route.snapshot.queryParamMap.getAll('returnUrl');
-          const destination = destinations.length === 1 && ['/mi-cuenta', '/admin/categorias', '/admin/productos', '/carrito', '/admin/usuarios'].includes(destinations[0]!)
-            ? destinations[0]! : '/home';
-          void this.router.navigateByUrl(destination === '/carrito' && this.auth.role() !== 'CLIENT_ROLE' ? '/home' : destination);
+          const destination = this.returnUrl ?? '/home';
+          void this.router.navigateByUrl(['/carrito', '/checkout'].includes(destination) && this.auth.role() !== 'CLIENT_ROLE' ? '/home' : destination);
         }
       },
       error: (error: unknown) => this.feedback.set(authErrorMessage(error)),

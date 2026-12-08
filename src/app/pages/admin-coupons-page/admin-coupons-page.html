@@ -1,1 +1,130 @@
-<p>admin-coupons-page works!</p>
+<section class="admin-page container" aria-labelledby="admin-title">
+  <nav class="admin-nav" aria-label="Administración">
+    <a routerLink="/admin/categorias">Categorías</a><a routerLink="/admin/productos">Productos</a>
+    <a routerLink="/admin/usuarios">Usuarios</a><a routerLink="/admin/cupones" aria-current="page">Cupones</a>
+  </nav>
+  <div class="heading"><div><p class="eyebrow">Pizzas Nibiru · Administración</p>
+    <h1 id="admin-title">Administración de cupones</h1><p>Gestiona códigos de descuento, importes y periodos de vigencia.</p></div>
+    @if (hasAccess()) { <button class="new-coupon" type="button" (click)="create()" [disabled]="!canChooseAction()">Nuevo cupón</button> }
+  </div>
+  @if (feedback()) { <p class="notice success" role="status">{{ feedback() }}</p> }
+  @if (hasAccess()) {
+    <div class="toolbar">
+      <div class="filters">
+        <label for="coupon-search">Código o descripción
+          <input id="coupon-search" type="search" [formControl]="search" [readonly]="!canFilter()" [attr.aria-invalid]="search.invalid" aria-describedby="search-help">
+        </label>
+        <label for="coupon-type-filter">Tipo<select id="coupon-type-filter" #type [value]="typeFilter()" (change)="selectType(type.value)" [disabled]="!canFilter()">
+          <option value="all">Todos los tipos</option><option value="PERCENTAGE">Porcentaje</option><option value="FIXED_AMOUNT">Cantidad fija</option>
+        </select></label>
+        <label for="coupon-active-filter">Estado administrativo<select id="coupon-active-filter" #active [value]="stateFilter()" (change)="selectState(active.value)" [disabled]="!canFilter()">
+          <option value="all">Todos</option><option value="active">Activos</option><option value="inactive">Inactivos</option>
+        </select></label>
+        <label for="coupon-status-filter">Estado comprobado<select id="coupon-status-filter" #status [value]="temporalFilter()" (change)="selectTemporal(status.value)" [disabled]="!canFilter()">
+          <option value="all">Todos los estados</option>
+          @for (status of statuses; track status) { <option [value]="status">{{ statusLabel[status] }}</option> }
+        </select></label>
+      </div>
+      <button class="secondary refresh-list" type="button" (click)="refresh()" [disabled]="busy() || loading() || searchPending()">Comprobar listado</button>
+    </div>
+    <p class="help" id="search-help">Búsqueda parcial literal.. Los filtros se combinan.</p>
+    @if (search.invalid) { <p class="field-error" role="alert">La búsqueda supera los 100 puntos de código Unicode.</p> }
+    @if (writeError()) { <p class="notice error write-error" role="alert">{{ writeError() }}</p> }
+    @if (uncertain()) { <p class="notice" role="status">La operación pudo haberse realizado. Comprueba el listado antes de volver a enviarla.</p> }
+    @if (saving()) { <p role="status">Guardando la operación…</p> }
+    @if (confirmation(); as selection) {
+      <section class="confirmation panel" aria-labelledby="confirmation-title">
+        <h2 id="confirmation-title">¿{{ selection.active ? 'Reactivar' : 'Desactivar' }} «{{ selection.coupon.code }}»?</h2>
+        <p>Se conservarán el documento, el identificador y el código reservado.</p>
+        @if (selection.active) { <p>La reactivación no modifica la vigencia. Un cupón vencido seguirá vencido hasta actualizar sus fechas.</p> }
+        <div class="actions"><button class="confirm-state" type="button" (click)="confirmState()" [disabled]="busy() || uncertain() || conflict()">Confirmar {{ selection.active ? 'reactivación' : 'desactivación' }}</button>
+          <button class="secondary" type="button" (click)="closePanel()" [disabled]="busy()">Cancelar</button></div>
+      </section>
+    }
+    <div class="workspace" [class.has-panel]="viewed() || editorOpen() || reading()">
+      <section class="panel catalogue" aria-labelledby="list-title" [attr.aria-busy]="loading() || searchPending()">
+        <h2 id="list-title">Cupones registrados</h2>
+        @if (loading() || searchPending()) { <p class="list-loading" role="status">{{ searchPending() ? 'Preparando búsqueda…' : hasLoaded() ? 'Actualizando cupones…' : 'Cargando cupones…' }}</p> }
+        @else if (listError()) { <p class="notice error list-error" role="alert">{{ listError() }}</p><p>No se pudo comprobar el listado. Inténtalo nuevamente.</p> }
+        @else if (hasLoaded()) {
+          <p class="count" role="status">{{ loadedCount() }} resultados según los filtros seleccionados.</p>
+          <p class="help">Estado comprobado: <time [attr.datetime]="evaluatedAt()">{{ formatDate(evaluatedAt()) }}</time>. Zona: {{ zone }}.</p>
+          <ul class="coupon-list">
+            @for (coupon of coupons(); track coupon.id) {
+              <li><article class="coupon-row"><div class="copy"><h3>{{ coupon.code }}</h3><p>{{ coupon.description }}</p>
+                <p><strong>{{ coupon.discountType === 'PERCENTAGE' ? coupon.value + '%' : (coupon.value | currency:'MXN':'symbol':'1.2-2':'es-MX') + ' MXN' }}</strong>
+                  · Compra mínima: {{ coupon.minimumAmount | currency:'MXN':'symbol':'1.2-2':'es-MX' }} MXN</p>
+                <p>Inicio: {{ formatDate(coupon.startDate) }}<br>Fin exclusivo: {{ formatDate(coupon.endDate) }}</p>
+                <div class="states"><span class="state" [class.inactive]="!coupon.active">Administrativo: {{ coupon.active ? 'Activo' : 'Inactivo' }}</span>
+                  <span class="state" [class.inactive]="coupon.status !== 'CURRENT'">Vigencia: {{ statusLabel[coupon.status] }}</span></div>
+              </div><div class="row-actions">
+                <button class="consult-coupon secondary" type="button" (click)="consult(coupon)" [disabled]="!canChooseAction()" [attr.aria-label]="'Consultar ' + coupon.code">Consultar</button>
+                <button class="edit-coupon secondary" type="button" (click)="edit(coupon)" [disabled]="!canChooseAction()" [attr.aria-label]="'Editar ' + coupon.code">Editar</button>
+                <button class="state-coupon" type="button" (click)="askState(coupon, !coupon.active)" [disabled]="!canChooseAction()" [attr.aria-label]="(coupon.active ? 'Desactivar ' : 'Reactivar ') + coupon.code">{{ coupon.active ? 'Desactivar' : 'Reactivar' }}</button>
+              </div></article></li>
+            } @empty { <li class="empty">No hay cupones que coincidan con los filtros.</li> }
+          </ul>
+        }
+      </section>
+      @if (reading() || detailError() || viewed() || editorOpen()) {
+        <section class="panel coupon-panel" aria-label="Consulta y edición de cupón" [attr.aria-busy]="reading()">
+          @if (reading()) { <p role="status">Consultando los datos actuales…</p> }
+          @if (detailError()) { <p class="notice error detail-error" role="alert">{{ detailError() }}</p> }
+          @if (viewed(); as coupon) {
+            <h2 id="coupon-detail-title" tabindex="-1">Detalle de {{ coupon.code }}</h2>
+            <dl><div><dt>Identificador</dt><dd>{{ coupon.id }}</dd></div><div><dt>Descripción</dt><dd>{{ coupon.description }}</dd></div>
+              <div><dt>Descuento</dt><dd>{{ coupon.discountType === 'PERCENTAGE' ? coupon.value + '%' : (coupon.value | currency:'MXN':'symbol':'1.2-2':'es-MX') + ' MXN' }}</dd></div>
+              <div><dt>Compra mínima</dt><dd>{{ coupon.minimumAmount | currency:'MXN':'symbol':'1.2-2':'es-MX' }} MXN</dd></div>
+              <div><dt>Inicio incluido</dt><dd>{{ formatDate(coupon.startDate) }}</dd></div><div><dt>Fin exclusivo</dt><dd>{{ formatDate(coupon.endDate) }}</dd></div>
+              <div><dt>Estado administrativo</dt><dd>{{ coupon.active ? 'Activo' : 'Inactivo' }}</dd></div>
+              <div><dt>Estado comprobado</dt><dd>{{ statusLabel[coupon.status] }} · {{ formatDate(viewedAt()) }}</dd></div></dl>
+          }
+          @if (editorOpen()) {
+            <h2>{{ creating() ? 'Nuevo cupón' : 'Editar cupón' }}</h2>
+            <p class="help" id="coupon-dates-help">Fechas y horas en {{ zone }}. El cupón vence exactamente en la hora final. Las fechas sin cambios conservan sus segundos y milisegundos originales.</p>
+            <form [formGroup]="form" (ngSubmit)="save()" novalidate>
+              <div class="field"><label for="coupon-code">Código</label>
+                <input id="coupon-code" formControlName="code" [readOnly]="!creating()" maxlength="30" autocomplete="off" [attr.aria-invalid]="fieldInvalid('code')" [attr.aria-describedby]="fieldInvalid('code') ? 'coupon-code-help coupon-code-error' : 'coupon-code-help'">
+                <p class="help" id="coupon-code-help">{{ creating() ? 'De 3 a 30 letras o números. Se guardará en mayúsculas.' : 'El código es inmutable y continúa reservado al desactivar.' }}</p>
+                @if (fieldInvalid('code')) { <p class="field-error" id="coupon-code-error">Introduce un código de 3 a 30 caracteres.</p> }
+              </div>
+              <div class="field"><label for="coupon-description">Descripción</label>
+                <textarea id="coupon-description" formControlName="description" rows="3" maxlength="500" [attr.aria-invalid]="fieldInvalid('description')" [attr.aria-describedby]="fieldInvalid('description') ? 'coupon-description-help coupon-description-error' : 'coupon-description-help'"></textarea>
+                <p class="help" id="coupon-description-help">Obligatoria, hasta 500 caracteres.</p>
+                @if (fieldInvalid('description')) { <p class="field-error" id="coupon-description-error">Escribe una descripción de 1 a 500 caracteres.</p> }
+              </div>
+              <div class="field"><label for="coupon-discountType">Tipo de descuento</label>
+                <select id="coupon-discountType" formControlName="discountType"><option value="PERCENTAGE">Porcentaje</option><option value="FIXED_AMOUNT">Cantidad fija en MXN</option></select>
+              </div>
+              <div class="field"><label for="coupon-value">Valor del descuento ({{ form.controls.discountType.value === 'PERCENTAGE' ? '%' : 'MXN' }})</label>
+                <input id="coupon-value" formControlName="value" type="text" inputmode="decimal" [attr.aria-invalid]="fieldInvalid('value')" [attr.aria-describedby]="fieldInvalid('value') ? 'coupon-value-help coupon-value-error' : 'coupon-value-help'">
+                <p class="help" id="coupon-value-help">Positivo, hasta dos decimales con punto. Al cambiar de tipo, introduce de nuevo el valor.</p>
+                @if (fieldInvalid('value')) { <p class="field-error" id="coupon-value-error">Introduce un valor exacto mayor que cero{{ form.controls.discountType.value === 'PERCENTAGE' ? ', hasta 100%' : ' en MXN' }}.</p> }
+              </div>
+              <div class="field"><label for="coupon-minimumAmount">Compra mínima (MXN)</label>
+                <input id="coupon-minimumAmount" formControlName="minimumAmount" type="text" inputmode="decimal" [attr.aria-invalid]="fieldInvalid('minimumAmount')" [attr.aria-describedby]="fieldInvalid('minimumAmount') ? 'coupon-minimumAmount-error' : null">
+                @if (fieldInvalid('minimumAmount')) { <p class="field-error" id="coupon-minimumAmount-error">Introduce un importe exacto igual o mayor que cero, con hasta dos decimales.</p> }
+              </div>
+              @for (field of dateFields; track field) {
+                <div class="field"><label [for]="'coupon-' + field">{{ field === 'startDate' ? 'Inicio de vigencia (incluido)' : 'Fin de vigencia (exclusivo)' }}</label>
+                  <input [id]="'coupon-' + field" [formControlName]="field" type="datetime-local" step="60" [attr.aria-describedby]="fieldInvalid(field) ? 'coupon-dates-help coupon-' + field + '-error' : 'coupon-dates-help'" [attr.aria-invalid]="fieldInvalid(field)">
+                  @if (fieldInvalid(field)) { <p class="field-error" [id]="'coupon-' + field + '-error'">Selecciona una fecha y hora local válidas e inequívocas. El fin debe ser posterior al inicio.</p> }
+                </div>
+              }
+              <div class="field check"><label for="coupon-active"><input id="coupon-active" formControlName="active" type="checkbox"> Activo administrativamente</label></div>
+              <div class="actions"><button class="save-coupon" type="submit" [disabled]="busy() || reading() || uncertain() || conflict()">{{ creating() ? 'Crear cupón' : 'Guardar cambios' }}</button>
+                @if (!creating()) { <button class="secondary reload-editor" type="button" (click)="reloadEditor()" [disabled]="busy() || reading() || uncertain()">Volver a consultar y descartar borrador</button> }
+              </div>
+            </form>
+          }
+          <button class="secondary close-panel" type="button" (click)="closePanel()" [disabled]="busy()">{{ editorOpen() ? 'Cancelar edición' : 'Cerrar consulta' }}</button>
+        </section>
+      }
+    </div>
+  } @else {
+    <section class="panel blocked" aria-label="Acceso administrativo bloqueado"><p class="notice" role="status">{{ permissionError() || 'Comprobando acceso administrativo…' }}</p>
+      @if (checkingPermissions() || loading()) { <p role="status">Comprobando permisos y listado…</p> }
+      <button type="button" (click)="checkPermissions()" [disabled]="checkingPermissions() || loading()">Comprobar permisos</button>
+    </section>
+  }
+</section>

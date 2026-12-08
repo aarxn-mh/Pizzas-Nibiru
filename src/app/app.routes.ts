@@ -15,6 +15,9 @@ import { AdminCategoriesPage } from './pages/admin-categories-page/admin-categor
 
 import { AdminProductsPage } from './pages/admin-products-page/admin-products-page';
 import { AdminUsersPage } from './pages/admin-users-page/admin-users-page';
+import { AdminCouponsPage } from './pages/admin-coupons-page/admin-coupons-page';
+import { CheckoutPage } from './pages/checkout-page/checkout-page';
+import { clientGuard } from './guards/client-guard';
 
 // El carrito es público; las cuentas administrativas regresan al catálogo.
 const cartAccess: CanActivateFn = () => {
@@ -30,11 +33,13 @@ export const routes: Routes = [
     { path: 'menu', component: MenuPage },
     { path: 'producto/:id', component: ProductDetailPage },
     { path: 'carrito', component: CartPage, canActivate: [cartAccess] },
+    { path: 'checkout', component: CheckoutPage, canActivate: [clientGuard] },
     { path: 'login', component: LoginPage },
     { path: 'register', component: RegisterPage },
     { path: 'mi-cuenta', component: ProfilePage, canActivate: [authGuard] },
     { path: 'admin/categorias', component: AdminCategoriesPage, canActivate: [adminGuard] },
     { path: 'admin/productos', component: AdminProductsPage, canActivate: [adminGuard] },
     { path: 'admin/usuarios', component: AdminUsersPage, canActivate: [adminGuard] },
+    { path: 'admin/cupones', component: AdminCouponsPage, canActivate: [adminGuard] },
     { path: '**', component: NotFoundPage }
 ];

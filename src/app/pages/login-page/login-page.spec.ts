@@ -322,4 +322,89 @@ describe('LoginPage', () => {
     await harness.fixture.whenStable(); expect(TestBed.inject(Router).url).toBe('/home'); http.expectNone(environment.apiUrl + '/admin/users');
   });
 
+  for (const role of ['CLIENT_ROLE', 'ADMIN_ROLE']) it('checks live permissions on the exact coupon return for ' + role, async () => {
+    const harness = await RouterTestingHarness.create();
+    const login = await harness.navigateByUrl('/login?returnUrl=%2Fadmin%2Fcupones', LoginPage);
+    login.form.setValue(validData); login.onSubmit();
+    const user = { id: 'a'.repeat(24), firstName: 'Ana', lastName: 'Demo', email: validData.email, phone: '123', role };
+    http.expectOne(environment.apiUrl + '/auth/login').flush({ ok: true, token: 'demo', expiresIn: 1800, user });
+    http.expectOne(environment.apiUrl + '/auth/me').flush({ ok: true, user });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    http.expectOne(environment.apiUrl + '/auth/me').flush({ ok: true, user });
+    await harness.fixture.whenStable();
+    if (role === 'ADMIN_ROLE') {
+      http.expectOne(environment.apiUrl + '/admin/coupons').flush({ ok: true, coupons: [], evaluatedAt: '2027-01-01T00:00:00.000Z' });
+      await harness.fixture.whenStable(); expect(TestBed.inject(Router).url).toBe('/admin/cupones');
+    } else expect(TestBed.inject(Router).url).toBe('/home');
+  });
+  for (const query of ['returnUrl=%2Fadmin%2Fcupones&returnUrl=%2Fadmin%2Fcupones',
+    'returnUrl=%252Fadmin%252Fcupones', 'returnUrl=%2Fadmin%2Fcupones%3Fx%3D1',
+    'returnUrl=%2Fadmin%2Fcupones%23datos', 'returnUrl=%2Fadmin%2Fcupones%2F']) it('rejects manipulated coupon return ' + query, async () => {
+    const harness = await RouterTestingHarness.create();
+    const login = await harness.navigateByUrl('/login?' + query, LoginPage); login.form.setValue(validData); login.onSubmit();
+    const user = { id: 'a'.repeat(24), firstName: 'Ana', lastName: 'Demo', email: validData.email, phone: '123', role: 'ADMIN_ROLE' };
+    http.expectOne(environment.apiUrl + '/auth/login').flush({ ok: true, token: 'demo', expiresIn: 1800, user });
+    http.expectOne(environment.apiUrl + '/auth/me').flush({ ok: true, user });
+    await harness.fixture.whenStable(); expect(TestBed.inject(Router).url).toBe('/home');
+    http.expectNone(environment.apiUrl + '/admin/coupons');
+  });
+});
+
+describe('Checkout: retorno seguro mediante Login y Registro', () => {
+  let http: HttpTestingController;
+  const api = environment.apiUrl;
+  const data = { email: 'ana@example.com', password: 'demostracion' };
+  const user = { id: 'a'.repeat(24), firstName: 'Ana', lastName: 'Demo', email: data.email, phone: '123', role: 'CLIENT_ROLE' };
+  beforeEach(() => {
+    TestBed.configureTestingModule({ providers: [catalogForAccountTests, provideRouter(routes), provideHttpClient(withInterceptors([authInterceptor])), provideHttpClientTesting()] });
+    http = TestBed.inject(HttpTestingController);
+  });
+  afterEach(() => { http.verify(); history.replaceState({}, ''); });
+  for (const role of ['CLIENT_ROLE', 'ADMIN_ROLE']) it('Login con retorno Checkout y rol ' + role, async () => {
+    const harness = await RouterTestingHarness.create();
+    const login = await harness.navigateByUrl('/login?returnUrl=%2Fcheckout', LoginPage);
+    const cart = TestBed.inject(CartService); cart.addProduct('1'.repeat(24), 2);
+    login.form.setValue(data); login.onSubmit();
+    http.expectOne(api + '/auth/login').flush({ ok: true, token: 'demo', expiresIn: 1800, user: { ...user, role } });
+    http.expectOne(api + '/auth/me').flush({ ok: true, user: { ...user, role } });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (role === 'CLIENT_ROLE') http.expectOne(api + '/auth/me').flush({ ok: true, user });
+    await harness.fixture.whenStable();
+    if (role === 'CLIENT_ROLE') {
+      const request = http.expectOne(api + '/checkout/quote'); expect(request.request.body.items).toEqual([{ productId: '1'.repeat(24), quantity: 2 }]);
+      request.flush({ ok: true, evaluatedAt: '2027-01-15T00:00:00.000Z', quote: { currency: 'MXN', items: [{ productId: '1'.repeat(24), quantity: 2,
+        name: 'Pizza de prueba', image: '/images/home/category-pizza.png', unitPrice: 189, lineSubtotal: 378 }], subtotal: 378, discount: 0, total: 378, coupon: { status: 'NONE' } } });
+      await harness.fixture.whenStable(); expect(TestBed.inject(Router).url).toBe('/checkout'); expect(cart.totalQuantity()).toBe(2);
+    } else { expect(TestBed.inject(Router).url).toBe('/home'); expect(cart.items()).toEqual([]); http.expectNone(api + '/checkout/quote'); }
+  });
+  it('conserva Checkout al registrarse y al volver al Login, sin iniciar sesión automáticamente', async () => {
+    const harness = await RouterTestingHarness.create(); await harness.navigateByUrl('/login?returnUrl=%2Fcheckout', LoginPage);
+    (harness.routeNativeElement!.querySelector('.auth-switch a') as HTMLAnchorElement).click(); await harness.fixture.whenStable();
+    expect(TestBed.inject(Router).url).toBe('/register?returnUrl=%2Fcheckout');
+    const register = harness.routeDebugElement!.componentInstance as any;
+    expect((harness.routeNativeElement!.querySelector('.auth-switch a') as HTMLAnchorElement).getAttribute('href')).toBe('/login?returnUrl=%2Fcheckout');
+    register.form.setValue({ firstName: 'Ana', lastName: 'Demo', phone: '123', ...data, confirmPassword: data.password }); register.onSubmit();
+    http.expectOne(api + '/auth/register').flush({ ok: true, msg: 'Cliente registrado correctamente' }); await harness.fixture.whenStable();
+    expect(TestBed.inject(Router).url).toBe('/login?returnUrl=%2Fcheckout');
+    expect(harness.routeNativeElement!.textContent).toContain('Cuenta creada correctamente'); expect(TestBed.inject(AuthService).isAuthenticated()).toBe(false);
+    http.expectNone(api + '/auth/login');
+  });
+  for (const target of ['/mi-cuenta', '/carrito', '/admin/categorias', '/admin/productos', '/admin/usuarios', '/admin/cupones', '/checkout']) {
+    it('conserva destino seguro ' + target, async () => {
+      const harness = await RouterTestingHarness.create(); const login = await harness.navigateByUrl('/login?returnUrl=' + encodeURIComponent(target), LoginPage);
+      expect(login.returnUrl).toBe(target);
+      (harness.routeNativeElement!.querySelector('.auth-switch a') as HTMLAnchorElement).click(); await harness.fixture.whenStable();
+      expect((harness.routeNativeElement!.querySelector('.auth-switch a') as HTMLAnchorElement).getAttribute('href')).toBe('/login?returnUrl=' + encodeURIComponent(target));
+    });
+  }
+  for (const query of ['returnUrl=%2Fcheckout&returnUrl=%2Fcheckout', 'returnUrl=%252Fcheckout', 'returnUrl=%2Fcheckout%2F', 'returnUrl=%2Fcheckout%3Fx%3D1',
+    'returnUrl=%2Fcheckout%23x', 'returnUrl=https%3A%2F%2Fevil.example', 'returnUrl=%2F%2Fevil.example']) {
+    it('rechaza retorno manipulado ' + query, async () => {
+      const harness = await RouterTestingHarness.create(); const login = await harness.navigateByUrl('/login?' + query, LoginPage);
+      expect(login.returnUrl).toBeNull();
+      expect((harness.routeNativeElement!.querySelector('.auth-switch a') as HTMLAnchorElement).getAttribute('href')).toBe('/register');
+      await harness.navigateByUrl('/register?' + query);
+      expect((harness.routeNativeElement!.querySelector('.auth-switch a') as HTMLAnchorElement).getAttribute('href')).toBe('/login');
+    });
+  }
 });

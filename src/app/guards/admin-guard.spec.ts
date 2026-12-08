@@ -73,7 +73,7 @@ describe('adminGuard', () => {
     await vi.advanceTimersByTimeAsync(10001);
     expect(url(await result)).toBe('/home'); expect(request.cancelled).toBe(true); expect(auth.user()).not.toBeNull();
   });
-  for (const target of ['/admin/categorias', '/admin/productos']) it('preserves exact requested administrative destination ' + target, async () => {
+  for (const target of ['/admin/categorias', '/admin/productos', '/admin/usuarios', '/admin/cupones']) it('preserves exact requested administrative destination ' + target, async () => {
     const value = TestBed.runInInjectionContext(() => adminGuard({} as ActivatedRouteSnapshot, { url: target } as RouterStateSnapshot));
     expect(url(await value)).toBe('/login?returnUrl=' + encodeURIComponent(target));
   });

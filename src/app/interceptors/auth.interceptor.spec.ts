@@ -19,6 +19,15 @@ describe('authInterceptor', () => {
     http = TestBed.inject(HttpTestingController); client = TestBed.inject(HttpClient); auth = TestBed.inject(AuthService);
   });
   afterEach(() => http.verify());
+  it('autoriza solo POST orders exacto, mismo origen y sin consulta', () => {
+    login(); const url = api + '/orders';
+    for (const [method, target, allowed] of [['POST', url, true], ['GET', url, false], ['PATCH', url, false], ['DELETE', url, false],
+      ['POST', url + '/', false], ['POST', url + '/abc', false], ['POST', url + '?x=1', false], ['POST', url + '#x', false],
+      ['POST', api + '/x/../orders', false], ['POST', api + '/%6Frders', false], ['POST', 'https://evil.example/api/orders', false]] as const) {
+      client.request(method, target).subscribe(); const request = http.expectOne(target);
+      expect(request.request.headers.has('Authorization')).toBe(allowed); request.flush({});
+    }
+  });
   
   it('authenticates only the exact administrative methods and valid ObjectId routes', () => {
     login(); const list = api + '/admin/categories', item = list + '/' + 'a'.repeat(24);
@@ -201,4 +210,46 @@ describe('authInterceptor', () => {
     client.get(api + '/admin/users').subscribe({ error: () => {} }); http.expectOne(api + '/admin/users').flush({}, { status: 403, statusText: 'Forbidden' }); expect(auth.isAuthenticated()).toBe(true);
   });
 
+  for (const [method, suffix] of [
+    ['GET', ''], ['GET', '?q=nibiru&discountType=PERCENTAGE&active=false&status=INACTIVE'],
+    ['POST', ''], ...['GET', 'PATCH', 'DELETE'].map(method => [method, '/' + 'b'.repeat(24)]),
+  ]) it('authorizes exact coupon operation ' + method + suffix, () => {
+    login(); const url = api + '/admin/coupons' + suffix;
+    client.request(method!, url).subscribe(); const request = http.expectOne(url);
+    expect(request.request.headers.get('Authorization')).toBe('Bearer a'); request.flush({});
+  });
+  for (const [method, suffix] of [
+    ['PUT', ''], ['POST', '?active=true'], ['GET', '?active=1'], ['GET', '?active=false&active=false'],
+    ['GET', '?q='], ['GET', '?q=' + encodeURIComponent('🔭'.repeat(101))], ['GET', '?q[]=a'],
+    ['GET', '?status=current'], ['GET', '?discountType=percent'], ['GET', '?unknown=x'],
+    ['GET', '/bad'], ['GET', '/' + 'b'.repeat(24) + '?active=true'], ['POST', '/' + 'b'.repeat(24)],
+    ['GET', '/'], ['GET', '#fragment'],
+  ]) it('does not attach JWT to invalid coupon operation ' + method + suffix, () => {
+    login(); const url = api + '/admin/coupons' + suffix;
+    client.request(method!, url).subscribe(); const request = http.expectOne(url);
+    expect(request.request.headers.has('Authorization')).toBe(false); request.flush({});
+  });
+  it('keeps coupon credentials within the exact origin and written path', () => {
+    login();
+    for (const url of ['https://evil.example/api/admin/coupons', api + '/admin/x/../coupons', api + '/admin/%63oupons']) {
+      client.get(url).subscribe(); const request = http.expectOne(url);
+      expect(request.request.headers.has('Authorization')).toBe(false); request.flush({});
+    }
+  });
+  it('autoriza únicamente POST quote del origen exacto sin parámetros', () => {
+    login(); const url = api + '/checkout/quote'; client.post(url, {}).subscribe();
+    const allowed = http.expectOne(url); expect(allowed.request.headers.get('Authorization')).toBe('Bearer a'); allowed.flush({});
+    for (const [method, target] of [['GET', url], ['PUT', url], ['PATCH', url], ['POST', url + '/'], ['POST', url + '?x=1'],
+      ['POST', api + '/checkout/orders'], ['POST', api + '/checkout/%71uote'], ['POST', api + '/checkout/x/../quote'],
+      ['POST', 'https://evil.example/api/checkout/quote'], ['POST', url + '#x']]) {
+      client.request(method!, target!, { body: {} }).subscribe(); const request = http.expectOne(target!);
+      expect(request.request.headers.has('Authorization')).toBe(false); request.flush({});
+    }
+  });
+  it('403 de Checkout no cierra la sesión y un 401 antiguo no invalida otra cuenta', () => {
+    login(); const url = api + '/checkout/quote'; client.post(url, {}).subscribe({ error: () => {} });
+    http.expectOne(url).flush({}, { status: 403, statusText: 'Forbidden' }); expect(auth.isAuthenticated()).toBe(true);
+    client.post(url, {}).subscribe({ error: () => {} }); const old = http.expectOne(url); login('new');
+    old.flush({}, { status: 401, statusText: 'Unauthorized' }); expect(auth.authenticationSnapshot()!.token).toBe('new');
+  });
 });

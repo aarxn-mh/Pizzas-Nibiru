@@ -32,7 +32,8 @@ describe('AdminUsersPage', () => {
   it('renders real accounts, navigation and admin read-only actions without creation', async () => {
     expect(page.loading()).toBe(true); await ready();
     expect(fixture.nativeElement.querySelector('h1').textContent).toBe('Administración de usuarios'); expect(page.loadedCount()).toBe(2);
-    expect(fixture.nativeElement.querySelectorAll('.admin-nav a').length).toBe(3); expect(fixture.nativeElement.querySelector('.admin-nav [aria-current]').getAttribute('href')).toBe('/admin/usuarios');
+    expect(fixture.nativeElement.querySelectorAll('.admin-nav a').length).toBe(4); expect(fixture.nativeElement.querySelector('.admin-nav [aria-current]').getAttribute('href')).toBe('/admin/usuarios');
+    expect(fixture.nativeElement.querySelector('a[href="/admin/cupones"]')).not.toBeNull();
     expect(fixture.nativeElement.querySelectorAll('.edit-user').length).toBe(1); expect(fixture.nativeElement.querySelectorAll('.consult-user').length).toBe(2);
     expect(fixture.nativeElement.textContent).toContain('Solo lectura'); expect(fixture.nativeElement.textContent).not.toContain('Nuevo usuario'); http.expectNone(req => req.method === 'POST');
   });

@@ -21,8 +21,8 @@ button:hover:enabled { background: var(--orange); color: var(--ink); }
 .category-row > img { width: 80px; height: 80px; border-radius: 10px; object-fit: cover; }
 .copy p { margin: 0 0 12px; color: #595959; font-size: 14px; }
 .row-actions { display: flex; flex-direction: column; gap: 10px; }
-.state { display: inline-block; font-size: 13px; font-weight: 600; padding: 5px 12px; border-radius: 20px; background: #eef8f1; color: #026b36; }
-.state.inactive { background: #f1f1f1; color: #595959; }
+.state { display: inline-block; font-size: 13px; font-weight: 600; padding: 5px 12px; border-radius: 10px; color: rgb(8, 156, 8); }
+.state.inactive { color: rgb(217, 25, 25); }
 .count { font-size: 13px; color: #595959; }
 .field { margin-block: 22px; }
 label, legend { font-size: 14px; font-weight: 600; }
