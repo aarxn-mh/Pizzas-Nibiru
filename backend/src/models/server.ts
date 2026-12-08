@@ -6,6 +6,7 @@ import healthRoutes from '../routes/health.routes.js';
 import authRoutes from '../routes/auth.routes.js';
 import { publicCategoryRouter, adminCategoryRouter } from '../routes/category.routes.js';
 import { publicProductRouter, adminProductRouter } from '../routes/product.routes.js';
+import { adminUserRouter } from '../routes/user.routes.js';
 import { UserModel } from './user.model.js';
 import { CategoryModel } from './category.model.js';
 import { ProductModel } from './product.model.js';
@@ -35,7 +36,7 @@ export class Server {
 
   private middlewares(): void {
     this.app.use(cors({ origin: this.origin }));
-    this.app.use(['/api/auth/login', '/api/auth/me', '/api/admin/categories', '/api/admin/products'], (_request, response, next) => {
+    this.app.use(['/api/auth/login', '/api/auth/me', '/api/admin/categories', '/api/admin/products', '/api/admin/users'], (_request, response, next) => {
       response.setHeader('Cache-Control', 'no-store');
       next();
     });
@@ -53,6 +54,7 @@ export class Server {
     this.app.use('/api/admin/categories', adminCategoryRouter);
     this.app.use('/api/products', publicProductRouter);
     this.app.use('/api/admin/products', adminProductRouter);
+    this.app.use('/api/admin/users', adminUserRouter);
   }
 
   private errorHandlers(): void {
