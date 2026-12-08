@@ -7,9 +7,11 @@ import authRoutes from '../routes/auth.routes.js';
 import { publicCategoryRouter, adminCategoryRouter } from '../routes/category.routes.js';
 import { publicProductRouter, adminProductRouter } from '../routes/product.routes.js';
 import { adminUserRouter } from '../routes/user.routes.js';
+import { adminCouponRouter } from '../routes/coupon.routes.js';
 import { UserModel } from './user.model.js';
 import { CategoryModel } from './category.model.js';
 import { ProductModel } from './product.model.js';
+import { CouponModel } from './coupon.model.js';
 import { initializeJwt } from '../helpers/jwt.helper.js';
 import { initializeLogin } from '../controllers/auth.controller.js';
 import { credentialsIpLimit, loginIpLimit } from '../middlewares/login-rate-limit.middleware.js';
@@ -36,7 +38,7 @@ export class Server {
 
   private middlewares(): void {
     this.app.use(cors({ origin: this.origin }));
-    this.app.use(['/api/auth/login', '/api/auth/me', '/api/admin/categories', '/api/admin/products', '/api/admin/users'], (_request, response, next) => {
+    this.app.use(['/api/auth/login', '/api/auth/me', '/api/admin/categories', '/api/admin/products', '/api/admin/users', '/api/admin/coupons'], (_request, response, next) => {
       response.setHeader('Cache-Control', 'no-store');
       next();
     });
@@ -55,6 +57,7 @@ export class Server {
     this.app.use('/api/products', publicProductRouter);
     this.app.use('/api/admin/products', adminProductRouter);
     this.app.use('/api/admin/users', adminUserRouter);
+    this.app.use('/api/admin/coupons', adminCouponRouter);
   }
 
   private errorHandlers(): void {
@@ -123,6 +126,12 @@ export class Server {
       await ProductModel.init();
     } catch {
       throw new Error('No se pudo inicializar el modelo de productos y sus índices.');
+    }
+
+    try {
+      await CouponModel.init();
+    } catch {
+      throw new Error('No se pudo inicializar el modelo de cupones y su índice de código.');
     }
     
     return new Promise((resolve, reject) => {
