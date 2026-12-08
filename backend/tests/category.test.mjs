@@ -70,9 +70,12 @@ describe('Categorías y autorización administrativa en MongoDB real aislado', {
     process.env.JWT_ISSUER = issuer;
     process.env.JWT_AUDIENCE = audience;
     process.env.JWT_TTL_SECONDS = '1800';
-    await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
-    assert.equal((await mongoose.connection.db.listCollections().toArray()).length, 0, 'La base debe ser nueva.');
-    await mongoose.disconnect();
+    // Comprobar antes de que Mongoose pueda crear automáticamente colecciones.
+    const inspection = new mongoose.mongo.MongoClient(uri, { serverSelectionTimeoutMS: 5000 });
+    try {
+      await inspection.connect();
+      assert.equal((await inspection.db().listCollections().toArray()).length, 0, 'La base debe ser nueva.');
+    } finally { await inspection.close(); }
     process.env.PORT = '0';
     process.env.MONGODB_URI = uri;
     process.env.CORS_ORIGIN = 'http://localhost:4200';

@@ -5,8 +5,10 @@ import { dbConnection } from '../database/config.js';
 import healthRoutes from '../routes/health.routes.js';
 import authRoutes from '../routes/auth.routes.js';
 import { publicCategoryRouter, adminCategoryRouter } from '../routes/category.routes.js';
+import { publicProductRouter, adminProductRouter } from '../routes/product.routes.js';
 import { UserModel } from './user.model.js';
 import { CategoryModel } from './category.model.js';
+import { ProductModel } from './product.model.js';
 import { initializeJwt } from '../helpers/jwt.helper.js';
 import { initializeLogin } from '../controllers/auth.controller.js';
 import { credentialsIpLimit, loginIpLimit } from '../middlewares/login-rate-limit.middleware.js';
@@ -33,7 +35,7 @@ export class Server {
 
   private middlewares(): void {
     this.app.use(cors({ origin: this.origin }));
-    this.app.use(['/api/auth/login', '/api/auth/me', '/api/admin/categories'], (_request, response, next) => {
+    this.app.use(['/api/auth/login', '/api/auth/me', '/api/admin/categories', '/api/admin/products'], (_request, response, next) => {
       response.setHeader('Cache-Control', 'no-store');
       next();
     });
@@ -49,6 +51,8 @@ export class Server {
     this.app.use('/api/auth', authRoutes);
     this.app.use('/api/categories', publicCategoryRouter);
     this.app.use('/api/admin/categories', adminCategoryRouter);
+    this.app.use('/api/products', publicProductRouter);
+    this.app.use('/api/admin/products', adminProductRouter);
   }
 
   private errorHandlers(): void {
@@ -111,6 +115,12 @@ export class Server {
       await CategoryModel.init();
     } catch {
       throw new Error('No se pudo inicializar el modelo de categorías y su índice de nombre.');
+    }
+
+    try {
+      await ProductModel.init();
+    } catch {
+      throw new Error('No se pudo inicializar el modelo de productos y sus índices.');
     }
     
     return new Promise((resolve, reject) => {

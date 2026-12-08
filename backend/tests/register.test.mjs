@@ -39,10 +39,13 @@ async function send(body, options = {}) {
 describe('Registro de clientes con MongoDB real aislado', { concurrency: false }, () => {
   before(async () => {
     // Comprobar que la base está vacía antes de permitir cualquier escritura.
-    await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
-    const collections = await mongoose.connection.db.listCollections().toArray();
-    assert.equal(collections.length, 0, 'La base de pruebas debe ser nueva y estar vacía.');
-    await mongoose.disconnect();
+    // El driver directo no activa la creación automática de modelos de Mongoose.
+    const inspection = new mongoose.mongo.MongoClient(uri, { serverSelectionTimeoutMS: 5000 });
+    try {
+      await inspection.connect();
+      const collections = await inspection.db().listCollections().toArray();
+      assert.equal(collections.length, 0, 'La base de pruebas debe ser nueva y estar vacía.');
+    } finally { await inspection.close(); }
     const probe = createServer();
     await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
     const port = probe.address().port;

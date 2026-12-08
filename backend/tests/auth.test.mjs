@@ -74,9 +74,12 @@ async function resetLimits() {
 describe('Login, JWT y /me en MongoDB aislado', { concurrency: false }, () => {
   before(async () => {
     config();
-    await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
-    assert.equal((await mongoose.connection.db.listCollections().toArray()).length, 0, 'La base debe ser nueva.');
-    await mongoose.disconnect();
+    // Inspeccionar sin inicializar modelos ni crear colecciones de Mongoose.
+    const inspection = new mongoose.mongo.MongoClient(uri, { serverSelectionTimeoutMS: 5000 });
+    try {
+      await inspection.connect();
+      assert.equal((await inspection.db().listCollections().toArray()).length, 0, 'La base debe ser nueva.');
+    } finally { await inspection.close(); }
     const probe = createServer();
     await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
     process.env.PORT = String(probe.address().port);
