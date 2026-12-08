@@ -184,4 +184,21 @@ describe('authInterceptor', () => {
     client.get(api + '/admin/products').subscribe({ error: () => {} }); http.expectOne(api + '/admin/products').flush({}, { status: 401, statusText: 'Unauthorized' }); expect(auth.user()).toBeNull();
   });
 
+
+  for (const [method, suffix] of [['GET', ''], ['GET', '?q=ana&role=CLIENT_ROLE&active=false'], ['GET', '?q=' + encodeURIComponent('🔭'.repeat(100))], ['GET', '/' + 'a'.repeat(24)], ['PATCH', '/' + 'a'.repeat(24)], ['DELETE', '/' + 'a'.repeat(24)]]) it('authenticates only allowed users operation ' + method + suffix, () => {
+    login(); const url = api + '/admin/users' + suffix; client.request(method!, url).subscribe(); const request = http.expectOne(url);
+    expect(request.request.headers.get('Authorization')).toBe('Bearer a'); request.flush({});
+  });
+  for (const [method, suffix] of [['POST', ''], ['PATCH', ''], ['PUT', '/' + 'a'.repeat(24)], ['GET', '/123'], ['GET', '?q='], ['GET', '?q=%20'], ['GET', '?q=' + encodeURIComponent('🔭'.repeat(101))], ['GET', '?q=a&q=a'], ['GET', '?active=true&active=false'], ['GET', '?role=ADMIN'], ['GET', '?active=0'], ['GET', '?q[]=ana'], ['GET', '?q[$ne]=x'], ['GET', '?unknown=1'], ['GET', '/' + 'a'.repeat(24) + '?active=true'], ['DELETE', '/' + 'a'.repeat(24) + '?q=ana'], ['GET', '/%61' + 'a'.repeat(23)], ['GET', '/./' + 'a'.repeat(24)]]) it('does not authorize manipulated users request ' + method + suffix, () => {
+    login(); const url = api + '/admin/users' + suffix; client.request(method!, url).subscribe(); const request = http.expectOne(url);
+    expect(request.request.headers.has('Authorization')).toBe(false); request.flush({});
+  });
+  it('keeps users authorization scoped to the exact origin and ignores old 401 generations', () => {
+    login(); for (const url of ['https://evil.example/api/admin/users', api + '/admin/users#x', api + '/admin/x/../users']) {
+      client.get(url).subscribe(); const request = http.expectOne(url); expect(request.request.headers.has('Authorization')).toBe(false); request.flush({});
+    }
+    client.get(api + '/admin/users').subscribe({ error: () => {} }); const old = http.expectOne(api + '/admin/users'); login('nuevo'); old.flush({}, { status: 401, statusText: 'Unauthorized' }); expect(auth.isAuthenticated()).toBe(true);
+    client.get(api + '/admin/users').subscribe({ error: () => {} }); http.expectOne(api + '/admin/users').flush({}, { status: 403, statusText: 'Forbidden' }); expect(auth.isAuthenticated()).toBe(true);
+  });
+
 });

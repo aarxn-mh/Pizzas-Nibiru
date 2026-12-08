@@ -89,4 +89,16 @@ describe('adminGuard', () => {
     expect(url(await pending)).toBe('/home'); expect(auth.user()?.role).toBe('CLIENT_ROLE');
   });
 
+
+  it('preserves the exact users return for visitors', () => {
+    const result = TestBed.runInInjectionContext(() => adminGuard({} as ActivatedRouteSnapshot, { url: '/admin/usuarios' } as RouterStateSnapshot));
+    expect(url(result)).toBe('/login?returnUrl=%2Fadmin%2Fusuarios');
+  });
+  for (const role of ['ADMIN_ROLE', 'CLIENT_ROLE']) it('verifies /me for the users route and confirmed role ' + role, async () => {
+    login(); const result = TestBed.runInInjectionContext(() => adminGuard({} as ActivatedRouteSnapshot, { url: '/admin/usuarios' } as RouterStateSnapshot));
+    const value = isObservable(result) ? firstValueFrom(result) : Promise.resolve(result);
+    http.expectOne(api + '/auth/me').flush({ ok: true, user: { ...user, role } });
+    if (role === 'ADMIN_ROLE') expect(await value).toBe(true); else expect(url(await value)).toBe('/home');
+  });
+
 });

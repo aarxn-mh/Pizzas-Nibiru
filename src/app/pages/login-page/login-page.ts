@@ -101,7 +101,7 @@ export class LoginPage {
           this.form.controls.password.reset('', { emitEvent: false });
           // Una lista cerrada y un único valor evitan destinos externos o ambiguos.
           const destinations = this.route.snapshot.queryParamMap.getAll('returnUrl');
-          const destination = destinations.length === 1 && ['/mi-cuenta', '/admin/categorias', '/admin/productos', '/carrito'].includes(destinations[0]!)
+          const destination = destinations.length === 1 && ['/mi-cuenta', '/admin/categorias', '/admin/productos', '/carrito', '/admin/usuarios'].includes(destinations[0]!)
             ? destinations[0]! : '/home';
           void this.router.navigateByUrl(destination === '/carrito' && this.auth.role() !== 'CLIENT_ROLE' ? '/home' : destination);
         }

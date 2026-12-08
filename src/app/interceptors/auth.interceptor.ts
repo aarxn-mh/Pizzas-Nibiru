@@ -39,6 +39,17 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     
     const productItem = destination.pathname.startsWith(products + '/') && /^[a-f\d]{24}$/i.test(productSuffix) &&
       ['GET', 'PATCH', 'DELETE'].includes(req.method) && query.length === 0;
+
+    const users = `${api.pathname.replace(/\/$/, '')}/admin/users`;
+    const userQuery = new Set(query.map(([key]) => key)).size === query.length && query.every(([key, value]) => {
+      if (key === 'q') return [...value.trim()].length >= 1 && [...value.trim()].length <= 100;
+      if (key === 'role') return ['CLIENT_ROLE', 'ADMIN_ROLE'].includes(value);
+      return key === 'active' && ['true', 'false'].includes(value);
+    });
+    const userList = destination.pathname === users && req.method === 'GET' && userQuery;
+    const userSuffix = destination.pathname.slice(users.length + 1);
+    const userItem = destination.pathname.startsWith(users + '/') && /^[a-f\d]{24}$/i.test(userSuffix) &&
+      ['GET', 'PATCH', 'DELETE'].includes(req.method) && query.length === 0;
     
       // Comparar también la ruta escrita evita que URL normalice segmentos .. antes de autorizar.
     const writtenPath = req.url.split(/[?#]/, 1)[0]!.replace(/^[a-z][a-z\d+.-]*:\/\/[^/]+/i, '');
@@ -48,7 +59,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     const protectedOperation = (destination.pathname === me && ['GET', 'PATCH'].includes(req.method)) ||
       (req.method === 'PATCH' && [me + '/email', me + '/password'].includes(destination.pathname));
     allowed = ['http:', 'https:'].includes(destination.protocol) && !destination.username && !destination.password &&
-      destination.origin === api.origin && !destination.hash && unmodifiedPath && (protectedOperation || adminList || adminItem || productList || productItem);
+      destination.origin === api.origin && !destination.hash && unmodifiedPath && (protectedOperation || adminList || adminItem || productList || productItem || userList || userItem);
   } catch { /* Una URL ajena o inválida no recibe nuestras credenciales. */ }
   
   if (!allowed || req.headers.has('Authorization')) return next(req);

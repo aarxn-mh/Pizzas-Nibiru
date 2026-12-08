@@ -6,7 +6,7 @@ import { AuthService } from '../services/auth.service';
 
 export const adminGuard: CanActivateFn = (route, state) => {
   const auth = inject(AuthService), router = inject(Router);
-  const destination = ['/admin/categorias', '/admin/productos'].includes(state.url) ? state.url : '/admin/categorias';
+  const destination = ['/admin/categorias', '/admin/productos', '/admin/usuarios'].includes(state.url) ? state.url : '/admin/categorias';
   const login = () => router.createUrlTree(['/login'], { queryParams: { returnUrl: destination } });
   const snapshot = auth.authenticationSnapshot();
   
