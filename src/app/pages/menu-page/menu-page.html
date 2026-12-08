@@ -6,12 +6,21 @@
       <p class="hero-description">Explora nuestras categorías y encuentra tu próximo favorito.</p>
       <div class="hero-tags">
         <span>Menú del restaurante</span>
-        <span>Catálogo de demostración</span>
+        <span>Catálogo del restaurante</span>
       </div>
     </div>
     <img class="restaurant-photo" src="/images/menu/restaurant-hero.png" alt="" width="581" height="361" fetchpriority="high">
     <span class="restaurant-ribbon">Descubre nuestro menú <span aria-hidden="true">✦</span></span>
   </section>
+
+
+  <!-- <section class="catalog-status" aria-label="Estado del catálogo">
+    @if (catalog.loading()) { <p role="status">Cargando catálogo…</p> }
+    @else if (catalog.updating()) { <p role="status">Actualizando catálogo. La información anterior está pendiente de comprobar.</p> }
+    @else if (catalog.error()) { <p role="alert">{{ catalog.error() }}</p> }
+    @else if (!catalog.verified()) { <p role="status">El catálogo está pendiente de comprobar.</p> }
+    <button type="button" class="refresh-catalog" (click)="refresh()" [disabled]="catalog.loading() || catalog.updating()">Actualizar catálogo</button>
+  </section> -->
 
   <section class="catalog" aria-labelledby="catalog-title">
     <div class="catalog-heading">
@@ -27,19 +36,19 @@
 
     <div class="category-bar" role="group" aria-label="Filtrar productos por categoría">
       <button type="button" [class.active]="selectedCategory() === null" [attr.aria-pressed]="selectedCategory() === null" (click)="selectCategory(null)">Todo el menú</button>
-      @for (category of categories; track category.id) {
+      @for (category of categories(); track category.id) {
         <button type="button" [class.active]="selectedCategory() === category.id" [attr.aria-pressed]="selectedCategory() === category.id" (click)="selectCategory(category.id)">{{ category.name }}</button>
       } @empty {
-        <p>No hay categorías disponibles.</p>
+        @if (catalog.verified()) { <p>No hay categorías disponibles.</p> }
       }
     </div>
 
     <div class="results-heading">
-      <h3>{{ currentCategory()?.name ?? 'Todos los productos' }}</h3>
-      <p role="status" aria-live="polite" aria-atomic="true">{{ filteredProducts().length }} {{ filteredProducts().length === 1 ? 'producto encontrado' : 'productos encontrados' }}</p>
+      <h3>{{ currentCategory()?.name ?? (selectedCategory() === null ? 'Todos los productos' : 'Filtro de categoría') }}</h3>
+      @if (catalog.verified() && !filterProblem()) { <p role="status" aria-live="polite" aria-atomic="true">{{ filteredProducts().length }} {{ filteredProducts().length === 1 ? 'producto encontrado' : 'productos encontrados' }}</p> } @else { <p role="status">{{ filterProblem() ? 'Corrige el filtro para consultar los resultados.' : 'Resultados pendientes de verificar.' }}</p> }
     </div>
-    <p class="demo-note">Selección de ejemplo. Imágenes, precios y disponibilidad de demostración.</p>
-    @if (searchText().trim() || selectedCategory() !== null) {
+    @if (filterProblem()) { <div class="catalog-status" role="status"><p>{{ filterProblem() }}</p><button type="button" (click)="resetFilters()">Ver todo el menú</button></div> }
+    @if (!filterProblem() && (searchText().trim() || selectedCategory() !== null)) {
       <div class="filter-summary">
         <p>Mostrando {{ currentCategory()?.name ?? 'todas las categorías' }}@if (searchText().trim()) { <span> · Búsqueda: “{{ searchText().trim() }}”</span> }</p>
         <button type="button" (click)="resetFilters()">Limpiar filtros</button>
@@ -50,14 +59,14 @@
       @for (product of filteredProducts(); track product.id) {
         <app-product-card [product]="product" variant="menu" />
       } @empty {
-        <div class="empty-state">
+        @if (catalog.verified() && !filterProblem()) { <div class="empty-state">
           <span aria-hidden="true">⌕</span>
           <h4>No encontramos productos</h4>
           <p>Prueba otro nombre o selecciona una categoría diferente.</p>
           @if (searchText().trim() || selectedCategory() !== null) {
             <button type="button" (click)="resetFilters()">Ver todo el menú</button>
           }
-        </div>
+        </div> }
       }
     </div>
     <a class="back-home" routerLink="/home"><span aria-hidden="true">←</span> Volver al inicio</a>

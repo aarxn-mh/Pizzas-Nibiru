@@ -1,6 +1,11 @@
 <div class="container product-detail">
   <a class="back-link" routerLink="/menu"><span aria-hidden="true">←</span> Volver al menú</a>
 
+  <!-- <section class="catalog-status" aria-label="Estado del producto">
+    @if (stateMessage()) { <p [attr.role]="detail().status === 'error' ? 'alert' : 'status'">{{ stateMessage() }}</p> }
+    <button class="refresh-catalog" type="button" (click)="refresh()" [disabled]="detail().status === 'loading'">Actualizar producto</button>
+  </section> -->
+
   @if (product(); as selectedProduct) {
     <article class="detail-card" aria-labelledby="product-title">
       <div class="product-visual">
@@ -23,28 +28,29 @@
           <span>Precio del producto</span>
           <p class="price">{{ selectedProduct.price | currency:'MXN':'symbol':'1.2-2':'es-MX' }} <span>MXN</span></p>
         </div>
+        @if (cart.canPurchase()) {
         <div class="selection">
           <div class="quantity-control" role="group" aria-label="Cantidad de unidades">
-            <button type="button" aria-label="Disminuir cantidad" [disabled]="!canAdd() || quantity() <= 1" (click)="decreaseQuantity()">−</button>
+            <button type="button" aria-label="Disminuir cantidad" [disabled]="quantity() <= 1" (click)="decreaseQuantity()">−</button>
             <output aria-label="Cantidad seleccionada" aria-live="polite">{{ quantity() }}</output>
             <button type="button" aria-label="Aumentar cantidad" [disabled]="!canIncrease()" (click)="increaseQuantity()">+</button>
           </div>
           <p class="selection-subtotal">Subtotal de selección
-            <strong>{{ subtotalCents() === null ? 'Cantidad inválida' : (subtotalCents()! / 100 | currency:'MXN':'symbol':'1.2-2':'es-MX') }}</strong>
+            <strong>{{ subtotalCents() === null ? 'Importe sin verificar o fuera de rango' : (subtotalCents()! / 100 | currency:'MXN':'symbol':'1.2-2':'es-MX') }}</strong>
           </p>
         </div>
-        <button class="add-button" type="button" [disabled]="!canAdd()" (click)="addToCart()">Agregar al carrito (demo)</button>
+        <button class="add-button" type="button" [disabled]="!canAdd()" (click)="addToCart()">Agregar al carrito</button>
         <p class="add-feedback" role="status" aria-live="polite" aria-atomic="true">{{ feedback() }}</p>
         <a class="cart-link" routerLink="/carrito">Consultar el carrito</a>
-        <p class="demo-note">Producto de demostración. Imagen, precio y disponibilidad de ejemplo.</p>
+        }
       </div>
     </article>
   } @else {
     <section class="empty-state" aria-labelledby="missing-title">
       <span class="empty-icon" aria-hidden="true">✦</span>
       <p class="eyebrow">Pizzas Nibiru</p>
-      <h1 id="missing-title">Producto no encontrado</h1>
-      <p>El producto que buscas no existe o ya no está activo en el catálogo.</p>
+      <h1 id="missing-title">{{ detail().status === 'loading' ? 'Cargando producto' : detail().status === 'error' ? 'Producto sin verificar' : 'Producto no disponible' }}</h1>
+      <p>{{ stateMessage() }}</p>
       <a class="button" routerLink="/menu">Explorar el menú <span aria-hidden="true">→</span></a>
     </section>
   }

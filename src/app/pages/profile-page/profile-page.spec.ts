@@ -1,3 +1,21 @@
+
+import { computed, signal } from '@angular/core';
+import { of } from 'rxjs';
+import { ProductService } from '../../services/product';
+const catalogForAccountTests = { provide: ProductService, useFactory: () => {
+  const categories = signal([{ id: '222222222222222222222222', name: 'Pizzas', description: 'Prueba', image: '/images/home/category-pizza.png', active: true }]);
+  const products = signal([
+    { id: '111111111111111111111111', name: 'Pizza de prueba', description: 'Prueba', price: 189, image: '/images/home/category-pizza.png', categoryId: categories()[0]!.id, available: true, active: true, featured: true },
+    { id: '333333333333333333333333', name: 'Pasta de prueba', description: 'Prueba', price: 129, image: '/images/home/category-pasta.png', categoryId: categories()[0]!.id, available: true, active: true, featured: true },
+  ]);
+  const snapshot = { categories: categories(), products: products(), confirmedAt: 1 };
+  return { categories, products, featuredProducts: computed(() => products().filter(product => product.featured)),
+    state: signal({ snapshot, phase: 'ready', error: '', checking: [], unverified: [] }), verified: signal(true), loading: signal(false), updating: signal(false), error: signal(''), hasSnapshot: signal(true),
+    refresh: () => of(snapshot), invalidate: () => {}, getHistoricalProduct: () => undefined,
+    getProductById: (id: string) => products().find(product => product.id === id), getCategoryById: (id: string) => categories().find(category => category.id === id),
+    loadProductDetail: () => of({ status: 'ready' }),
+  };
+} };
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -21,7 +39,7 @@ describe('ProfilePage', () => {
     http.expectOne(environment.apiUrl + '/auth/login').flush({ ok: true, token: 'private-token', expiresIn: 1800, user, ...changes });
   }
   beforeEach(() => {
-    TestBed.configureTestingModule({ providers: [provideRouter(routes),
+    TestBed.configureTestingModule({ providers: [catalogForAccountTests, provideRouter(routes),
       provideHttpClient(withInterceptors([authInterceptor])), provideHttpClientTesting()] });
     http = TestBed.inject(HttpTestingController); auth = TestBed.inject(AuthService); login();
   });
@@ -142,7 +160,7 @@ describe('ProfilePage', () => {
   it('saves once, blocks conflicting actions, preserves session/cart and updates Header without reload', async () => {
     const { harness, page } = await open(); me().flush({ ok: true, user });
     const header = TestBed.createComponent(Header); await header.whenStable();
-    const cart = TestBed.inject(CartService); cart.addProduct('pizza-pepperoni', 2);
+    const cart = TestBed.inject(CartService); cart.addProduct('111111111111111111111111', 2);
     const before = auth.authenticationSnapshot()!;
     page.startEditing(); page.form.setValue({ firstName: ' Nueva ', lastName: ' Persona ', phone: ' libre ' });
     page.save(); page.save(); page.refresh(); page.cancelEditing();
@@ -251,7 +269,7 @@ describe('ProfilePage', () => {
   for (const kind of ['email', 'password'] as const) {
     it(kind + ' success clears secrets/cart and navigates exactly once with a one-time Login message', async () => {
       const { harness, page } = await open(); me().flush({ ok: true, user });
-      TestBed.inject(CartService).addProduct('pizza-pepperoni', 2);
+      TestBed.inject(CartService).addProduct('111111111111111111111111', 2);
       const navigate = vi.spyOn(TestBed.inject(Router), 'navigate');
       page.startSecurity(kind); await harness.fixture.whenStable();
       if (kind === 'email') page.emailForm.setValue(emailDraft); else page.passwordForm.setValue(passwordDraft);

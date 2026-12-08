@@ -1,4 +1,6 @@
-import { Routes } from '@angular/router';
+import { inject } from '@angular/core';
+import { Router, Routes, type CanActivateFn } from '@angular/router';
+import { AuthService } from './services/auth.service';
 import { CartPage } from './pages/cart-page/cart-page';
 import { HomePage } from './pages/home-page/home-page';
 import { LoginPage } from './pages/login-page/login-page';
@@ -13,12 +15,20 @@ import { AdminCategoriesPage } from './pages/admin-categories-page/admin-categor
 
 import { AdminProductsPage } from './pages/admin-products-page/admin-products-page';
 
+// El carrito es público; las cuentas administrativas regresan al catálogo.
+const cartAccess: CanActivateFn = () => {
+    const auth = inject(AuthService);
+    const snapshot = auth.authenticationSnapshot();
+    return (snapshot ? snapshot.user.role === 'CLIENT_ROLE' : !auth.isAuthenticated())
+        || inject(Router).createUrlTree(['/home']);
+};
+
 export const routes: Routes = [
     { path: '', redirectTo: 'home', pathMatch: 'full' },
     { path: 'home', component: HomePage },
     { path: 'menu', component: MenuPage },
     { path: 'producto/:id', component: ProductDetailPage },
-    { path: 'carrito', component: CartPage },
+    { path: 'carrito', component: CartPage, canActivate: [cartAccess] },
     { path: 'login', component: LoginPage },
     { path: 'register', component: RegisterPage },
     { path: 'mi-cuenta', component: ProfilePage, canActivate: [authGuard] },

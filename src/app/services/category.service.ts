@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { inject } from '@angular/core';
+import { inject, Injector } from '@angular/core';
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
 import { catchError, defer, EMPTY, finalize, map, mergeMap, Observable, of, throwError } from 'rxjs';
 import { environment } from '../../environments/environment';
@@ -71,7 +71,7 @@ function bodyFor(input: unknown, create: boolean): UpdateCategoryRequest {
 })
 export class CategoryService {
   private readonly http = inject(HttpClient);
-  private readonly auth = inject(AuthService);
+  private readonly injector = inject(Injector);
   private readonly publicUrl = `${environment.apiUrl}/categories`;
   private readonly adminUrl = `${environment.apiUrl}/admin/categories`;
   private pendingWrite: { generation: number } | null = null;
@@ -136,15 +136,16 @@ export class CategoryService {
 
   private admin<T>(operation: () => Observable<T>, write = false): Observable<T> {
     return defer(() => {
-      const snapshot = this.auth.authenticationSnapshot();
+      const auth = this.injector.get(AuthService);
+      const snapshot = auth.authenticationSnapshot();
       if (!snapshot) return throwError(() => invalid(401));
       if (snapshot.user.role !== 'ADMIN_ROLE') return throwError(() => invalid(403));
       if (write && this.pendingWrite?.generation === snapshot.generation) return throwError(() => invalid(409));
       const owner = { generation: snapshot.generation };
       if (write) this.pendingWrite = owner;
       return defer(operation).pipe(
-        mergeMap(value => this.auth.isCurrent(snapshot.generation) && this.auth.user()?.id === snapshot.user.id ? of(value) : EMPTY),
-        catchError((error: unknown) => this.auth.isCurrent(snapshot.generation) ? throwError(() => error) : EMPTY),
+        mergeMap(value => auth.isCurrent(snapshot.generation) && auth.user()?.id === snapshot.user.id ? of(value) : EMPTY),
+        catchError((error: unknown) => auth.isCurrent(snapshot.generation) ? throwError(() => error) : EMPTY),
         finalize(() => { if (write && this.pendingWrite === owner) this.pendingWrite = null; }),
       );
     });

@@ -6,6 +6,7 @@ import { Router, RouterLink } from '@angular/router';
 import { catchError, defaultIfEmpty, EMPTY, finalize, Observable, Subject, switchMap, takeUntil, timeout, tap } from 'rxjs';
 import { Category, CategoryMutationResponse, CATEGORY_IMAGE_OPTIONS } from '../../interfaces/category.interface';
 import { AuthService } from '../../services/auth.service';
+import { ProductService } from '../../services/product';
 import { CategoryService } from '../../services/category.service';
 import { trimmedRequired } from '../../validators/auth.validators';
 
@@ -22,6 +23,7 @@ interface ListRequest { snapshot: Snapshot; epoch: number; filter: Filter; }
 })
 export class AdminCategoriesPage {
   readonly auth = inject(AuthService);
+  private readonly catalog = inject(ProductService);
   private readonly service = inject(CategoryService);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
@@ -246,6 +248,7 @@ export class AdminCategoriesPage {
     ).subscribe({
       next: () => {
         if (!this.sameSession(snapshot) || !this.hasAccess()) return;
+        this.catalog.invalidate();
         this.clearEditor();
         this.confirmation.set(null);
         this.feedback.set(success);
@@ -255,6 +258,7 @@ export class AdminCategoriesPage {
         if (!this.sameSession(snapshot) || this.authorizationError(error, snapshot)) return;
         const status = error instanceof HttpErrorResponse ? error.status : undefined;
         const uncertain = status === 0 || status === undefined || status >= 500;
+        if (uncertain) this.catalog.invalidate(true);
         this.uncertain.set(uncertain);
         this.writeError.set(uncertain ? 'No fue posible confirmar el resultado. El cambio podría haberse aplicado. Comprueba el listado antes de repetirlo.' : this.errorMessage(error));
       },

@@ -1,5 +1,14 @@
 <div class="container home">
   <app-hero-banner />
+<!-- 
+  <section class="catalog-status" aria-label="Estado del catálogo">
+    @if (catalog.loading()) { <p role="status">Cargando catálogo…</p> }
+    @else if (catalog.updating()) { <p role="status">Actualizando catálogo. La información anterior está pendiente de comprobar.</p> }
+    @else if (catalog.error()) { <p role="alert">{{ catalog.error() }}</p> }
+    @else if (!catalog.verified()) { <p role="status">El catálogo está pendiente de comprobar.</p> }
+    <button type="button" class="refresh-catalog" (click)="refresh()" [disabled]="catalog.loading() || catalog.updating()">Actualizar catálogo</button>
+  </section> -->
+
 
   <section class="section" id="destacados" aria-labelledby="featured-title">
     <div class="section-heading">
@@ -7,13 +16,11 @@
       <a class="outline-link" routerLink="/menu">Ver todo el menú <span aria-hidden="true">→</span></a>
     </div>
 
-    <p class="sample-note">Selección de ejemplo · Precios y disponibilidad de demostración</p>
-    
     <div class="products">
-      @for (product of featuredProducts; track product.id) {
+      @for (product of featuredProducts(); track product.id) {
         <app-product-card [product]="product" />
       } @empty {
-        <p class="empty-message">Por ahora no hay productos destacados.</p>
+        @if (catalog.verified()) { <p class="empty-message">Por ahora no hay productos destacados.</p> }
       }
     </div>
   </section>
@@ -24,10 +31,10 @@
     </div>
 
     <div class="categories">
-      @for (category of categories; track category.id) {
+      @for (category of categories(); track category.id) {
         <app-category-card [category]="category" />
       } @empty {
-        <p class="empty-message">Por ahora no hay categorías disponibles.</p>
+        @if (catalog.verified()) { <p class="empty-message">Por ahora no hay categorías disponibles.</p> }
       }
     </div>
   </section>

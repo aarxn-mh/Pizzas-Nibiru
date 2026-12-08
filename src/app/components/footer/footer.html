@@ -25,7 +25,7 @@
         <h2>Tu cuenta</h2>
         <a routerLink="/register">Registro</a>
         <a routerLink="/login">Iniciar sesión</a>
-        <a routerLink="/carrito">Carrito</a>
+        @if (auth.role() !== 'ADMIN_ROLE') { <a routerLink="/carrito">Carrito</a> }
       </nav>
     </div>
   </div>

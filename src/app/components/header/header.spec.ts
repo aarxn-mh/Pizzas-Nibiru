@@ -1,3 +1,21 @@
+
+import { computed, signal } from '@angular/core';
+import { of } from 'rxjs';
+import { ProductService } from '../../services/product';
+const catalogForAccountTests = { provide: ProductService, useFactory: () => {
+  const categories = signal([{ id: '222222222222222222222222', name: 'Pizzas', description: 'Prueba', image: '/images/home/category-pizza.png', active: true }]);
+  const products = signal([
+    { id: '111111111111111111111111', name: 'Pizza de prueba', description: 'Prueba', price: 189, image: '/images/home/category-pizza.png', categoryId: categories()[0]!.id, available: true, active: true, featured: true },
+    { id: '333333333333333333333333', name: 'Pasta de prueba', description: 'Prueba', price: 129, image: '/images/home/category-pasta.png', categoryId: categories()[0]!.id, available: true, active: true, featured: true },
+  ]);
+  const snapshot = { categories: categories(), products: products(), confirmedAt: 1 };
+  return { categories, products, featuredProducts: computed(() => products().filter(product => product.featured)),
+    state: signal({ snapshot, phase: 'ready', error: '', checking: [], unverified: [] }), verified: signal(true), loading: signal(false), updating: signal(false), error: signal(''), hasSnapshot: signal(true),
+    refresh: () => of(snapshot), invalidate: () => {}, getHistoricalProduct: () => undefined,
+    getProductById: (id: string) => products().find(product => product.id === id), getCategoryById: (id: string) => categories().find(category => category.id === id),
+    loadProductDetail: () => of({ status: 'ready' }),
+  };
+} };
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Header } from './header';
@@ -9,7 +27,7 @@ import { environment } from '../../../environments/environment';
 
 describe('Header', () => {
   it('shows the Administration route only for a current administrator without duplicating roles', async () => {
-    TestBed.configureTestingModule({ imports: [Header], providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()] });
+    TestBed.configureTestingModule({ imports: [Header], providers: [catalogForAccountTests, provideHttpClient(), provideHttpClientTesting(), provideRouter([]), provideHttpClient(), provideHttpClientTesting()] });
     const fixture = TestBed.createComponent(Header), auth = TestBed.inject(AuthService), http = TestBed.inject(HttpTestingController);
     await fixture.whenStable(); expect(fixture.nativeElement.querySelector('.admin-link')).toBeNull();
     for (const role of ['CLIENT_ROLE', 'ADMIN_ROLE']) {
@@ -19,12 +37,13 @@ describe('Header', () => {
       await fixture.whenStable(); const link = fixture.nativeElement.querySelector('.admin-link');
       if (role === 'ADMIN_ROLE') expect(link.getAttribute('href')).toBe('/admin/categorias'); else expect(link).toBeNull();
       expect(fixture.nativeElement.querySelector('.account-name').getAttribute('href')).toBe('/mi-cuenta');
-      expect(fixture.nativeElement.querySelector('.basket')).toBeTruthy();
+      expect(!!fixture.nativeElement.querySelector('.basket')).toBe(role !== 'ADMIN_ROLE');
+      expect(fixture.nativeElement.querySelectorAll('a[href="/carrito"]').length).toBe(role === 'ADMIN_ROLE' ? 0 : 1);
     }
     auth.logout(); await fixture.whenStable(); expect(fixture.nativeElement.querySelector('.admin-link')).toBeNull(); http.verify();
   });
   it('shows a long authenticated name and logs out locally without losing public navigation', async () => {
-    TestBed.configureTestingModule({ imports: [Header], providers: [provideRouter([{ path: 'home', component: Header }]), provideHttpClient(), provideHttpClientTesting()] });
+    TestBed.configureTestingModule({ imports: [Header], providers: [catalogForAccountTests, provideHttpClient(), provideHttpClientTesting(), provideRouter([{ path: 'home', component: Header }]), provideHttpClient(), provideHttpClientTesting()] });
     const fixture = TestBed.createComponent(Header);
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('a.login')).toBeTruthy();
@@ -46,7 +65,7 @@ describe('Header', () => {
     http.verify();
   });
   it('reacts to additions, increments, decrements, removals and clearing', async () => {
-    TestBed.configureTestingModule({ imports: [Header], providers: [provideRouter([])] });
+    TestBed.configureTestingModule({ imports: [Header], providers: [catalogForAccountTests, provideHttpClient(), provideHttpClientTesting(), provideRouter([])] });
     const fixture = TestBed.createComponent(Header);
     const cart = TestBed.inject(CartService);
     const check = async (quantity: number) => {
@@ -55,27 +74,30 @@ describe('Header', () => {
       expect(fixture.nativeElement.querySelector('.basket').getAttribute('aria-label')).toBe(`Carrito, ${quantity} unidades`);
     };
     await check(0);
-    cart.addProduct('pizza-pepperoni', 2);
+    const auth = TestBed.inject(AuthService), http = TestBed.inject(HttpTestingController);
+    auth.login({ email: 'a@example.com', password: 'demo' }).subscribe();
+    http.expectOne(environment.apiUrl + '/auth/login').flush({ ok: true, token: 'demo', expiresIn: 1800, user: { id: 'a', firstName: 'Ana', lastName: 'Demo', email: 'a@example.com', phone: '123', role: 'CLIENT_ROLE' } });
+    cart.addProduct('111111111111111111111111', 2);
     await check(2);
-    cart.increaseQuantity('pizza-pepperoni');
+    cart.increaseQuantity('111111111111111111111111');
     await check(3);
-    cart.decreaseQuantity('pizza-pepperoni');
+    cart.decreaseQuantity('111111111111111111111111');
     await check(2);
-    cart.addProduct('pasta-casa');
-    cart.removeProduct('pizza-pepperoni');
+    cart.addProduct('333333333333333333333333');
+    cart.removeProduct('111111111111111111111111');
     await check(1);
     cart.clear();
     await check(0);
   });
   it('renders links to existing routes', async () => {
-    TestBed.configureTestingModule({ imports: [Header], providers: [provideRouter([])] });
+    TestBed.configureTestingModule({ imports: [Header], providers: [catalogForAccountTests, provideHttpClient(), provideHttpClientTesting(), provideRouter([])] });
     const fixture = TestBed.createComponent(Header);
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelectorAll('a[href]').length).toBeGreaterThan(0);
   });
 
   it('toggles navigation and returns focus to its button on Escape', async () => {
-    TestBed.configureTestingModule({ imports: [Header], providers: [provideRouter([])] });
+    TestBed.configureTestingModule({ imports: [Header], providers: [catalogForAccountTests, provideHttpClient(), provideHttpClientTesting(), provideRouter([])] });
     const fixture = TestBed.createComponent(Header);
     await fixture.whenStable();
     const button = fixture.nativeElement.querySelector('.menu-toggle') as HTMLButtonElement;

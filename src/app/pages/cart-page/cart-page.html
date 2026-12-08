@@ -1,3 +1,4 @@
+@if (cart.canPurchase()) {
 <div class="container cart-page">
   <a class="back-link" routerLink="/menu"><span aria-hidden="true">←</span> Seguir explorando el menú</a>
   <div class="page-heading">
@@ -6,7 +7,15 @@
       <button class="clear-button" type="button" (click)="cart.clear()">Vaciar carrito</button>
     }
   </div>
-  <p class="demo-note">Entorno de demostración. Los productos, precios y cantidades son ejemplos locales; no se registran pedidos.</p>
+
+  <!-- <section class="catalog-status" aria-label="Estado del catálogo">
+    @if (catalog.loading()) { <p role="status">Cargando catálogo…</p> }
+    @else if (catalog.updating()) { <p role="status">Actualizando catálogo. La información anterior está pendiente de comprobar.</p> }
+    @else if (catalog.error()) { <p role="alert">{{ catalog.error() }}</p> }
+    @else if (!catalog.verified()) { <p role="status">El catálogo está pendiente de comprobar.</p> }
+    <button type="button" class="refresh-catalog" (click)="refresh()" [disabled]="catalog.loading() || catalog.updating()">Actualizar catálogo</button>
+  </section> -->
+
   <p class="cart-status" role="status" aria-live="polite">{{ cart.totalQuantity() }} {{ cart.totalQuantity() === 1 ? 'unidad seleccionada' : 'unidades seleccionadas' }} · {{ cart.items().length }} {{ cart.items().length === 1 ? 'producto' : 'productos' }}</p>
 
   <div class="cart-layout" [class.empty-layout]="cart.items().length === 0">
@@ -16,28 +25,28 @@
         @for (line of cart.lines(); track line.productId) {
           <article class="cart-item" [class.has-issue]="line.issue !== null">
             <div class="item-photo">
-              @if (line.product; as product) {
+              @if (line.display; as product) {
                 <img [src]="product.image" alt="" width="100" height="100">
               } @else {
                 <span class="missing-photo" aria-hidden="true">!</span>
               }
             </div>
             <div class="item-information">
-              <h3>{{ line.product?.name ?? 'Producto fuera del catálogo' }}</h3>
-              @if (!line.product) { <p class="product-id">Referencia: {{ line.productId }}</p> }
+              <h3>{{ line.display?.name ?? 'Producto fuera del catálogo' }}</h3>
+              @if (!line.display) { <p class="product-id">Referencia: {{ line.productId }}</p> }
               @if (line.unitPriceCents !== null) {
                 <p class="unit-price">Precio unitario: <strong>{{ line.unitPriceCents / 100 | currency:'MXN':'symbol':'1.2-2':'es-MX' }} MXN</strong></p>
               }
               @if (line.issue !== null) {
-                <p class="issue-message">{{ line.issue === 'unavailable' ? 'No disponible para la venta.' : 'Este producto no existe o ya no está activo.' }} No se incluye en el subtotal.</p>
+                <p class="issue-message">{{ line.issue === 'pending' ? 'Precio y disponibilidad pendientes de verificar.' : line.issue === 'money' ? 'La cantidad y el precio no permiten calcular un importe fiable. Reduce la cantidad.' : line.issue === 'unavailable' ? 'No disponible para la venta. No se incluye en el subtotal.' : 'Producto no disponible en el catálogo público. No se incluye en el subtotal.' }}</p>
               }
               <div class="item-actions">
-                <div class="quantity-control" role="group" [attr.aria-label]="'Cantidad de ' + (line.product?.name ?? line.productId)">
-                  <button type="button" [disabled]="line.quantity <= 1" [attr.aria-label]="'Disminuir cantidad de ' + (line.product?.name ?? line.productId)" (click)="cart.decreaseQuantity(line.productId)">−</button>
+                <div class="quantity-control" role="group" [attr.aria-label]="'Cantidad de ' + (line.display?.name ?? line.productId)">
+                  <button type="button" [disabled]="line.quantity <= 1" [attr.aria-label]="'Disminuir cantidad de ' + (line.display?.name ?? line.productId)" (click)="cart.decreaseQuantity(line.productId)">−</button>
                   <span class="quantity">{{ line.quantity }}</span>
-                  <button type="button" [disabled]="line.issue !== null" [attr.aria-label]="'Aumentar cantidad de ' + (line.product?.name ?? line.productId)" (click)="cart.increaseQuantity(line.productId)">+</button>
+                  <button type="button" [disabled]="!cart.canIncrease(line.productId)" [attr.aria-label]="'Aumentar cantidad de ' + (line.display?.name ?? line.productId)" (click)="cart.increaseQuantity(line.productId)">+</button>
                 </div>
-                <button class="remove-button" type="button" [attr.aria-label]="'Eliminar ' + (line.product?.name ?? line.productId)" (click)="cart.removeProduct(line.productId)">Eliminar</button>
+                <button class="remove-button" type="button" [attr.aria-label]="'Eliminar ' + (line.display?.name ?? line.productId)" (click)="cart.removeProduct(line.productId)">Eliminar</button>
               </div>
             </div>
             <div class="line-total">
@@ -53,12 +62,12 @@
           <div class="empty-state">
             <span class="empty-icon" aria-hidden="true">✦</span>
             <h3>Tu carrito está vacío</h3>
-            <p>Explora nuestro menú o carga un ejemplo para probar cantidades y subtotales.</p>
+            <p>Explora nuestro menú y elige tus productos.</p>
             <div class="empty-actions">
               <a class="button" routerLink="/menu">Explorar menú <span aria-hidden="true">→</span></a>
-              <button class="example-button" type="button" [disabled]="!canLoadExample" (click)="loadExample()">Cargar ejemplo</button>
+
             </div>
-            @if (!canLoadExample) { <p>No hay productos disponibles para cargar un ejemplo.</p> }
+
           </div>
         }
       </div>
@@ -72,18 +81,24 @@
           <div><dt>Unidades seleccionadas</dt><dd>{{ cart.totalQuantity() }}</dd></div>
         </dl>
         @if (cart.issueCount() > 0) {
-          <p class="summary-warning" role="status">Hay {{ cart.issueCount() }} {{ cart.issueCount() === 1 ? 'producto con incidencias' : 'productos con incidencias' }}. El subtotal solo incluye productos disponibles; las unidades seleccionadas incluyen todas las líneas.</p>
+          <p class="summary-warning" role="status">Hay {{ cart.issueCount() }} {{ cart.issueCount() === 1 ? 'producto con incidencias' : 'productos con incidencias' }}. Las unidades seleccionadas incluyen todas las líneas. El subtotal necesita una comprobación válida del catálogo y de sus importes.</p>
         }
         <div class="subtotal">
           <span>{{ cart.issueCount() > 0 ? 'Subtotal de productos disponibles' : 'Subtotal' }}</span>
-          <strong>{{ cart.subtotal() | currency:'MXN':'symbol':'1.2-2':'es-MX' }} <small>MXN</small></strong>
+          @if (cart.subtotal() !== null) { <strong>{{ cart.subtotal() | currency:'MXN':'symbol':'1.2-2':'es-MX' }} <small>MXN</small></strong> } @else { <strong class="unverified-total">{{ catalog.verified() ? 'No calculable: importe fuera de rango' : 'Subtotal sin verificar' }}</strong> }
         </div>
         <section class="checkout-note" aria-labelledby="checkout-title">
           <h3 id="checkout-title">Continuación al pedido</h3>
-          <p>Estará disponible cuando implementemos autenticación y checkout. Confirmar un pedido requerirá iniciar sesión.</p>
-          <span>Demostración sin compra</span>
+          <p>El registro de pedidos y checkout están pendientes. Este resumen no confirma ninguna compra.</p>
+          @if (!auth.isAuthenticated()) {
+            <p>Al continuar, inicia sesión como cliente. Tu selección se conserva; todavía no se confirma ningún pedido.</p>
+            <button class="continue-button" type="button" [disabled]="!cart.canContinue()" (click)="continueOrder()">Continuar pedido</button>
+          }
+          <span>Sin registro de pedido</span>
         </section>
       </aside>
     }
   </div>
 </div>
+
+}

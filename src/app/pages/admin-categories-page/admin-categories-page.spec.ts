@@ -5,6 +5,7 @@ import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { vi } from 'vitest';
 import { AdminCategoriesPage } from './admin-categories-page';
+import { ProductService } from '../../services/product';
 import { AuthService } from '../../services/auth.service';
 import { Header } from '../../components/header/header';
 import { authInterceptor } from '../../interceptors/auth.interceptor';
@@ -178,5 +179,14 @@ describe('AdminCategoriesPage', () => {
     active.create(); active.form.setValue(data); active.save(); const pending = http.expectOne(url);
     const header = TestBed.createComponent(Header); header.componentInstance.logout(); await harness.fixture.whenStable();
     expect(pending.cancelled).toBe(true); expect(TestBed.inject(Router).url).toBe('/home');
+    http.expectOne(api + '/categories').flush({ ok: true, categories: [] });
+    http.expectOne(api + '/products').flush({ ok: true, products: [] });
   });
+  it('invalidates the public catalog on success and on uncertain category writes', async () => {
+    const invalidate = vi.spyOn(TestBed.inject(ProductService), 'invalidate');
+    await ready(); createForm(); page.save(); http.expectOne(url).flush({ ok: true, msg: 'Confirmada', category }); expect(invalidate).toHaveBeenCalledWith();
+    list().flush({}, { status: 503, statusText: 'Unavailable' }); page.create(); page.form.setValue(data); page.save(); http.expectOne(url).error(new ProgressEvent('error'));
+    expect(invalidate).toHaveBeenLastCalledWith(true);
+  });
+
 });

@@ -1,3 +1,21 @@
+
+import { computed, signal } from '@angular/core';
+import { of } from 'rxjs';
+import { ProductService } from '../../services/product';
+const catalogForAccountTests = { provide: ProductService, useFactory: () => {
+  const categories = signal([{ id: '222222222222222222222222', name: 'Pizzas', description: 'Prueba', image: '/images/home/category-pizza.png', active: true }]);
+  const products = signal([
+    { id: '111111111111111111111111', name: 'Pizza de prueba', description: 'Prueba', price: 189, image: '/images/home/category-pizza.png', categoryId: categories()[0]!.id, available: true, active: true, featured: true },
+    { id: '333333333333333333333333', name: 'Pasta de prueba', description: 'Prueba', price: 129, image: '/images/home/category-pasta.png', categoryId: categories()[0]!.id, available: true, active: true, featured: true },
+  ]);
+  const snapshot = { categories: categories(), products: products(), confirmedAt: 1 };
+  return { categories, products, featuredProducts: computed(() => products().filter(product => product.featured)),
+    state: signal({ snapshot, phase: 'ready', error: '', checking: [], unverified: [] }), verified: signal(true), loading: signal(false), updating: signal(false), error: signal(''), hasSnapshot: signal(true),
+    refresh: () => of(snapshot), invalidate: () => {}, getHistoricalProduct: () => undefined,
+    getProductById: (id: string) => products().find(product => product.id === id), getCategoryById: (id: string) => categories().find(category => category.id === id),
+    loadProductDetail: () => of({ status: 'ready' }),
+  };
+} };
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
@@ -18,7 +36,7 @@ describe('LoginPage', () => {
   const validData = { email: 'ana@example.com', password: 'demostracion' };
 
   beforeEach(async () => {
-    TestBed.configureTestingModule({ imports: [LoginPage], providers: [provideRouter(routes), provideHttpClient(withInterceptors([authInterceptor])), provideHttpClientTesting()] });
+    TestBed.configureTestingModule({ imports: [LoginPage], providers: [catalogForAccountTests, provideRouter(routes), provideHttpClient(withInterceptors([authInterceptor])), provideHttpClientTesting()] });
     fixture = TestBed.createComponent(LoginPage);
     component = fixture.componentInstance;
     http = TestBed.inject(HttpTestingController);
@@ -95,7 +113,7 @@ describe('LoginPage', () => {
 
   it('sends one real HTTP operation, prevents duplicate submissions and never stores or logs credentials', async () => {
     const cart = TestBed.inject(CartService);
-    cart.addProduct('pizza-pepperoni', 2);
+    cart.addProduct('111111111111111111111111', 2);
     const storage = vi.spyOn(Storage.prototype, 'setItem');
     const log = vi.spyOn(console, 'log');
     try {
@@ -114,7 +132,7 @@ describe('LoginPage', () => {
       await fixture.whenStable();
       expect(TestBed.inject(AuthService).user()).toEqual(user);
       expect(TestBed.inject(Router).url).toBe('/home');
-      expect(cart.totalQuantity()).toBe(0);
+      expect(cart.totalQuantity()).toBe(2);
       expect(storage).not.toHaveBeenCalled(); expect(log).not.toHaveBeenCalled();
       expect(component.submitting()).toBe(false);
     } finally { storage.mockRestore(); log.mockRestore(); }
@@ -178,6 +196,12 @@ describe('LoginPage', () => {
 
   for (const [query, destination] of [
     ['?returnUrl=%2Fmi-cuenta', '/mi-cuenta'],
+    ['?returnUrl=%2Fcarrito', '/carrito'],
+    ['?returnUrl=%2Fcarrito&returnUrl=%2Fcarrito', '/home'],
+    ['?returnUrl=%252Fcarrito', '/home'],
+    ['?returnUrl=%2Fcarrito%3Fx%3D1', '/home'],
+    ['?returnUrl=%2Fcarrito%23datos', '/home'],
+    ['?returnUrl=%2Fcarrito%2F', '/home'],
     ['', '/home'],
     ['?returnUrl=https%3A%2F%2Fevil.example', '/home'],
     ['?returnUrl=%2F%2Fevil.example', '/home'],
@@ -271,4 +295,14 @@ describe('LoginPage', () => {
     await harness.fixture.whenStable(); expect(TestBed.inject(Router).url).toBe('/home');
   });
 
+  for (const role of ['CLIENT_ROLE', 'ADMIN_ROLE']) it('preserves a guest cart only for client return, never performs a purchase: ' + role, async () => {
+    const cart = TestBed.inject(CartService); cart.addProduct('1'.repeat(24), 2);
+    const harness = await RouterTestingHarness.create(); const login = await harness.navigateByUrl('/login?returnUrl=%2Fcarrito', LoginPage);
+    login.form.setValue(validData); login.onSubmit();
+    const user = { id: 'a', firstName: 'Ana', lastName: 'Demo', email: validData.email, phone: '123', role };
+    http.expectOne(environment.apiUrl + '/auth/login').flush({ ok: true, token: 'a', expiresIn: 1800, user });
+    http.expectOne(environment.apiUrl + '/auth/me').flush({ ok: true, user }); await harness.fixture.whenStable();
+    expect(TestBed.inject(Router).url).toBe(role === 'CLIENT_ROLE' ? '/carrito' : '/home');
+    expect(cart.totalQuantity()).toBe(role === 'CLIENT_ROLE' ? 2 : 0); http.expectNone(req => req.url.includes('orders') || req.url.includes('checkout'));
+  });
 });

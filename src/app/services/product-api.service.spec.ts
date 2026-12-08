@@ -131,3 +131,13 @@ describe('ProductApiService', () => {
     http.expectOne(url).flush({}, { status: 401, statusText: 'Unauthorized' }); expect(auth.user()).toBeNull();
   });
 });
+
+describe('Construcción pública de ProductApiService', () => {
+  it('never resolves AuthService for public transport', () => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(withInterceptors([authInterceptor])), provideHttpClientTesting(),
+      { provide: AuthService, useFactory: () => { throw new Error('No se necesita autenticación para consultar el catálogo público'); } }] });
+    const http = TestBed.inject(HttpTestingController), service = TestBed.inject(ProductApiService);
+    service.getProducts().subscribe(); const request = http.expectOne(environment.apiUrl + '/products');
+    expect(request.request.headers.has('Authorization')).toBe(false); request.flush({ ok: true, products: [] }); http.verify();
+  });
+});

@@ -1,94 +1,51 @@
 import { TestBed } from '@angular/core/testing';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { MenuPage } from './menu-page';
 import { routes } from '../../app.routes';
 import { ProductService } from '../../services/product';
+import { CartService } from '../../services/cart';
+import { AuthService } from '../../services/auth.service';
+import { authInterceptor } from '../../interceptors/auth.interceptor';
+import { environment } from '../../../environments/environment';
+const api = environment.apiUrl;
+const category = { id: '2'.repeat(24), name: 'Pizzas', description: 'Prueba', image: '/images/home/category-pizza.png', active: true };
+const otherCategory = { ...category, id: '4'.repeat(24), name: 'Pastas' };
+const product = { id: '1'.repeat(24), name: 'Pizza clásica', description: 'Prueba', price: 189, image: category.image, categoryId: category.id, active: true, available: true, featured: true };
+const other = { ...product, id: '3'.repeat(24), name: 'Pasta', categoryId: otherCategory.id, price: 129, available: false };
+const notFeatured = { ...product, id: '5'.repeat(24), name: 'Pizza sencilla', featured: false };
+import { MenuPage } from './menu-page';
+describe('MenuPage HTTP', () => {
+  let http: HttpTestingController;
+  beforeEach(() => { TestBed.configureTestingModule({ providers: [provideRouter(routes), provideHttpClient(withInterceptors([authInterceptor])), provideHttpClientTesting()] }); http = TestBed.inject(HttpTestingController); });
+  afterEach(() => http.verify());
+  function finish(products = [product, other, notFeatured], categories = [category, otherCategory]) {
+    http.expectOne(api + '/categories').flush({ ok: true, categories }); http.expectOne(api + '/products').flush({ ok: true, products });
+  }
+  function login(role = 'CLIENT_ROLE') {
+    TestBed.inject(AuthService).login({ email: 'a@example.com', password: 'demo' }).subscribe(); http.expectOne(api + '/auth/login').flush({ ok: true, token: 'demo', expiresIn: 1800,
+      user: { id: 'client', firstName: 'Ana', lastName: 'Demo', email: 'a@example.com', phone: '123', role } });
+  }
 
-describe('MenuPage', () => {
-  beforeEach(() => TestBed.configureTestingModule({ providers: [provideRouter(routes)] }));
-
-  it('renders the local active catalog and keeps detail links', async () => {
-    const harness = await RouterTestingHarness.create();
-    const page = await harness.navigateByUrl('/menu', MenuPage);
-    expect(page.filteredProducts().length).toBe(3);
-    const cards = harness.routeNativeElement!.querySelectorAll('app-product-card');
-    expect(cards.length).toBe(3);
-    expect(cards[0].querySelector('a')?.getAttribute('href')).toBe('/producto/pizza-pepperoni');
-    expect(harness.routeNativeElement!.textContent).toContain('No disponible');
-    expect(harness.routeNativeElement!.querySelector('.badge')).toBeNull();
+  it('renders API products and detail links without featured badges', async () => {
+    const harness = await RouterTestingHarness.create(); const page = await harness.navigateByUrl('/menu', MenuPage); finish(); await harness.fixture.whenStable();
+    expect(page.filteredProducts().length).toBe(3); expect(harness.routeNativeElement!.querySelector('app-product-card a')!.getAttribute('href')).toBe('/producto/' + product.id); expect(harness.routeNativeElement!.querySelector('.badge')).toBeNull(); expect(harness.routeNativeElement!.textContent).toContain('No disponible');
   });
-
-  it('reads category parameters and responds when the URL changes', async () => {
-    const harness = await RouterTestingHarness.create();
-    const page = await harness.navigateByUrl('/menu?categoria=pizza', MenuPage);
-    expect(page.selectedCategory()).toBe('pizza');
-    expect(page.filteredProducts().map(product => product.id)).toEqual(['pizza-pepperoni']);
-    const samePage = await harness.navigateByUrl('/menu?categoria=salads', MenuPage);
-    expect(samePage).toBe(page);
-    expect(page.filteredProducts()).toEqual([]);
-    expect(harness.routeNativeElement!.querySelector('.empty-state')).toBeTruthy();
-    await harness.navigateByUrl('/menu?categoria=does-not-exist', MenuPage);
-    expect(page.selectedCategory()).toBeNull();
-    expect(page.filteredProducts().length).toBe(3);
+  it('keeps the category URL during loading and combines local search without additional HTTP', async () => {
+    const harness = await RouterTestingHarness.create(); const page = await harness.navigateByUrl('/menu?categoria=' + category.id, MenuPage); expect(page.filterProblem()).toBe(''); expect(harness.routeNativeElement!.textContent).not.toContain('0 productos encontrados'); finish(); await harness.fixture.whenStable(); expect(page.filteredProducts().length).toBe(2);
+    const input = harness.routeNativeElement!.querySelector('input') as HTMLInputElement; input.value = '  CLASICA '; input.dispatchEvent(new Event('input', { bubbles: true })); await harness.fixture.whenStable(); expect(page.filteredProducts().map(item => item.id)).toEqual([product.id]);
+    expect(await harness.navigateByUrl('/menu?categoria=' + otherCategory.id, MenuPage)).toBe(page); expect(page.filteredProducts()).toEqual([]); page.resetFilters(); await harness.fixture.whenStable(); expect(TestBed.inject(Router).url).toBe('/menu'); expect(page.filteredProducts().length).toBe(3); http.expectNone(() => true);
   });
-
-  it('combines typed search and category selection, then clears both', async () => {
-    const harness = await RouterTestingHarness.create();
-    const page = await harness.navigateByUrl('/menu?categoria=pizza', MenuPage);
-    const input = harness.routeNativeElement!.querySelector('input') as HTMLInputElement;
-    input.value = 'pasta';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    await harness.fixture.whenStable();
-    expect(page.searchText()).toBe('pasta');
-    expect(page.filteredProducts()).toEqual([]);
-    expect(harness.routeNativeElement!.textContent).toContain('No encontramos productos');
-    (harness.routeNativeElement!.querySelector('.filter-summary button') as HTMLButtonElement).click();
-    await harness.fixture.whenStable();
-    expect(page.selectedCategory()).toBeNull();
-    expect(page.searchText()).toBe('');
-    expect(input.value).toBe('');
-    expect(TestBed.inject(Router).url).toBe('/menu');
-    expect(page.filteredProducts().length).toBe(3);
+  for (const [query, message] of [['categoria=pizza', 'catálogo anterior'], ['categoria=bad', 'no es válido'], ['categoria=' + 'a'.repeat(24), 'no está disponible'], ['categoria=' + category.id + '&categoria=' + category.id, 'repetido']]) it('explains category URL ' + query, async () => {
+    const harness = await RouterTestingHarness.create(); const page = await harness.navigateByUrl('/menu?' + query, MenuPage); finish(); await harness.fixture.whenStable(); expect(page.filterProblem()).toContain(message); expect(page.filteredProducts()).toEqual([]); expect(harness.routeNativeElement!.querySelector('.filter-summary')).toBeNull(); expect(harness.routeNativeElement!.textContent).toContain('Corrige el filtro'); expect(harness.routeNativeElement!.textContent).toContain('Ver todo el menú'); expect(TestBed.inject(Router).url).toContain(query!);
   });
-
-  it('matches names ignoring case, accents and surrounding whitespace', async () => {
-    const harness = await RouterTestingHarness.create();
-    const page = await harness.navigateByUrl('/menu', MenuPage);
-    page.searchText.set('  CLASICA  ');
-    expect(page.filteredProducts().map(product => product.id)).toEqual(['hamburguesa-clasica']);
-    page.searchText.set('queso');
-    expect(page.filteredProducts()).toEqual([]); // Busca nombres, no descripciones.
+  it('does not report a missing category after HTTP failure and distinguishes a visible empty category', async () => {
+    const harness = await RouterTestingHarness.create(); const page = await harness.navigateByUrl('/menu?categoria=' + otherCategory.id, MenuPage); http.expectOne(api + '/categories').error(new ProgressEvent('error')); expect(http.expectOne(api + '/products').cancelled).toBe(true); await harness.fixture.whenStable(); expect(page.filterProblem()).toBe('');
+    page.refresh(); finish([product]); await harness.fixture.whenStable(); expect(page.currentCategory()?.name).toBe(otherCategory.name); expect(page.filteredProducts()).toEqual([]);
   });
-
-  it('selects a category through the UI and preserves unrelated query parameters', async () => {
-    const harness = await RouterTestingHarness.create();
-    const page = await harness.navigateByUrl('/menu?origen=home', MenuPage);
-    const buttons = [...harness.routeNativeElement!.querySelectorAll<HTMLButtonElement>('.category-bar button')];
-    buttons.find(button => button.textContent?.trim() === 'Pizzas')!.click();
-    await harness.fixture.whenStable();
-    expect(page.selectedCategory()).toBe('pizza');
-    expect(TestBed.inject(Router).url).toContain('categoria=pizza');
-    expect(TestBed.inject(Router).url).toContain('origen=home');
-    expect(buttons.find(button => button.textContent?.trim() === 'Pizzas')!.getAttribute('aria-pressed')).toBe('true');
-  });
-
-  it('supports navigation from Home category cards to the filtered menu', async () => {
-    const harness = await RouterTestingHarness.create('/home');
-    (harness.routeNativeElement!.querySelector('app-category-card a[href*="categoria=pizza"]') as HTMLAnchorElement).click();
-    await harness.fixture.whenStable();
-    expect(TestBed.inject(Router).url).toBe('/menu?categoria=pizza');
-    expect(harness.routeNativeElement!.querySelectorAll('app-product-card').length).toBe(1);
-  });
-
-  it('excludes inactive products and categories', async () => {
-    const service = new ProductService();
-    TestBed.overrideProvider(ProductService, { useValue: {
-      categories: service.categories.map(category => ({ ...category, active: category.id !== 'pizza' })),
-      products: service.products.map(product => ({ ...product, active: product.id !== 'pasta-casa' })),
-    } });
-    const harness = await RouterTestingHarness.create();
-    const page = await harness.navigateByUrl('/menu', MenuPage);
-    expect(page.filteredProducts().map(product => product.id)).toEqual(['hamburguesa-clasica']);
+  it('navigates from Home category cards and preserves unrelated query parameters', async () => {
+    const harness = await RouterTestingHarness.create('/home'); finish(); await harness.fixture.whenStable(); (harness.routeNativeElement!.querySelector('app-category-card a') as HTMLAnchorElement).click(); await new Promise(resolve => setTimeout(resolve, 0)); finish(); await harness.fixture.whenStable(); expect(TestBed.inject(Router).url).toBe('/menu?categoria=' + category.id);
+    const page = await harness.navigateByUrl('/menu?origen=home', MenuPage); page.selectCategory(otherCategory.id); await harness.fixture.whenStable(); expect(TestBed.inject(Router).url).toContain('origen=home'); expect(page.selectedCategory()).toBe(otherCategory.id);
   });
 });

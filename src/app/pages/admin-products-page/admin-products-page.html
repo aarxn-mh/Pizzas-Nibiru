@@ -129,7 +129,7 @@
             <label class="checkbox"><input type="checkbox" formControlName="active"> Producto activo</label>
             <label class="checkbox"><input type="checkbox" formControlName="available"> Disponible para la venta</label>
             <label class="checkbox"><input type="checkbox" formControlName="featured"> Destacado en Inicio</label>
-            <p class="count">El catálogo público actual sigue utilizando los datos locales de demostración. Esta administración guarda los productos reales de MongoDB.</p>
+            <p class="count">Los cambios confirmados se mostrarán en el catálogo público después de actualizarlo. La visibilidad también depende de la categoría.</p>
             <div class="actions">
               <button class="save-product" type="submit" [disabled]="busy() || uncertain() || !categoriesReady() || categoriesLoading()">{{ saving() ? 'Guardando…' : 'Guardar producto' }}</button>
               <button class="secondary cancel-editor" type="button" (click)="cancel()" [disabled]="busy()">Cancelar</button>

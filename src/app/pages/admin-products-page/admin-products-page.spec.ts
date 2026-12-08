@@ -6,6 +6,7 @@ import { RouterTestingHarness } from '@angular/router/testing';
 import { vi } from 'vitest';
 import { AdminProductsPage } from './admin-products-page';
 import { AdminCategoriesPage } from '../admin-categories-page/admin-categories-page';
+import { ProductService } from '../../services/product';
 import { AuthService } from '../../services/auth.service';
 import { Header } from '../../components/header/header';
 import { authInterceptor } from '../../interceptors/auth.interceptor';
@@ -176,5 +177,15 @@ describe('AdminProductsPage', () => {
   it('keeps Header explicit logout navigation to Home while a write is pending', async () => {
     await ready(); fixture.destroy(); const harness = await RouterTestingHarness.create(); const entering = harness.navigateByUrl('/admin/productos', AdminProductsPage); await new Promise(resolve => setTimeout(resolve, 0)); http.expectOne(api + '/auth/me').flush({ ok: true, user }); const active = await entering; list().flush({ ok: true, products: [] }); http.expectOne(catUrl).flush({ ok: true, categories: [category] }); await harness.fixture.whenStable();
     active.create(); active.form.setValue(data); active.save(); const pending = http.expectOne(url); const header = TestBed.createComponent(Header); header.componentInstance.logout(); await harness.fixture.whenStable(); expect(pending.cancelled).toBe(true); expect(TestBed.inject(Router).url).toBe('/home');
+    http.expectOne(api + '/categories').flush({ ok: true, categories: [] });
+    http.expectOne(api + '/products').flush({ ok: true, products: [] });
   });
+  it('invalidates confirmed public data before an administrative reload fails and marks uncertain writes', async () => {
+    const invalidate = vi.spyOn(TestBed.inject(ProductService), 'invalidate');
+    await ready(); createForm(); page.save(); http.expectOne(url).flush(success()); expect(invalidate).toHaveBeenCalledWith();
+    list().flush({}, { status: 503, statusText: 'Unavailable' }); expect(page.feedback()).toContain('Producto creado');
+    page.create(); page.form.setValue(data); page.save(); http.expectOne(url).error(new ProgressEvent('error'));
+    expect(invalidate).toHaveBeenLastCalledWith(true); expect(page.uncertain()).toBe(true);
+  });
+
 });

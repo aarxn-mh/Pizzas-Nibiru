@@ -37,3 +37,20 @@ export function parseProductPrice(text: unknown): number | null {
 }
 
 export const productPrice: ValidatorFn = control => parseProductPrice(control.value) === null ? { price: true } : null;
+
+// Ningún centavo se redondea: validar también la representación final en MXN.
+export function productPriceToCents(value: unknown): number | null {
+  return validProductPrice(value) ? decimalCents(value) : null;
+}
+
+export function safeMoneyCents(value: bigint): number | null {
+  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  const cents = Number(value);
+  return cents === 0 || productPriceToCents(cents / 100) === cents ? cents : null;
+}
+
+export function selectionCents(price: number, quantity: number): number | null {
+  const cents = productPriceToCents(price);
+  return cents !== null && Number.isSafeInteger(quantity) && quantity > 0
+    ? safeMoneyCents(BigInt(cents) * BigInt(quantity)) : null;
+}

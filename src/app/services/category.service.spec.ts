@@ -134,3 +134,13 @@ describe('CategoryService', () => {
     login('client', 'CLIENT_ROLE'); service.getAdminCategories().subscribe({ error: error => status = error.status }); expect(status).toBe(403); http.expectNone(adminUrl);
   });
 });
+
+describe('Construcción pública de CategoryService', () => {
+  it('never resolves AuthService for public transport', () => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(withInterceptors([authInterceptor])), provideHttpClientTesting(),
+      { provide: AuthService, useFactory: () => { throw new Error('No se necesita autenticación para consultar el catálogo público'); } }] });
+    const http = TestBed.inject(HttpTestingController), service = TestBed.inject(CategoryService);
+    service.getCategories().subscribe(); const request = http.expectOne(environment.apiUrl + '/categories');
+    expect(request.request.headers.has('Authorization')).toBe(false); request.flush({ ok: true, categories: [] }); http.verify();
+  });
+});

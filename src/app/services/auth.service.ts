@@ -87,12 +87,14 @@ export class AuthService {
       this.expireIfNeeded();
       const attempt = ++this.loginAttempt;
       const generation = this.generation;
+      const startedSession = this.session();
       const startedAt = Date.now();
       
       return this.http.post<unknown>(`${environment.apiUrl}/auth/login`, {
         email: input.email.trim().toLowerCase(), password: input.password,
       }).pipe(mergeMap(value => {
         
+        this.expireIfNeeded();
         if (attempt !== this.loginAttempt || generation !== this.generation) return EMPTY;
         
         if (!object(value) || value['ok'] !== true || typeof value['token'] !== 'string' || !value['token'] || /\s/.test(value['token']) ||
@@ -104,7 +106,12 @@ export class AuthService {
         if (expiresAt <= Date.now()) throw invalidResponse();
         
         const previous = this.session();
-        if (!previous || previous.user.id !== user.id) this.cart.clear();
+        // Conservar solo la selección del visitante actual o de la misma cuenta cliente vigente.
+        // La generación y el intento anteriores impiden adoptar respuestas de otra sesión.
+        const sameGuest = startedSession === null && previous === null;
+        const sameClient = startedSession?.user.role === 'CLIENT_ROLE' && previous?.user.role === 'CLIENT_ROLE' &&
+          startedSession.user.id === user.id && previous.user.id === user.id;
+        if (user.role !== 'CLIENT_ROLE' || (!sameGuest && !sameClient)) this.cart.clear();
         
         const session: Session = Object.freeze({ token: value['token'], user, expiresAt, generation: ++this.generation });
         this.resetProfileOperations();
@@ -230,6 +237,7 @@ export class AuthService {
     const user = publicUser(value['user']);
     
     if (user.id !== snapshot.user.id) throw invalidResponse();
+    if (user.role !== 'CLIENT_ROLE' && this.session()?.generation === snapshot.generation) this.cart.clear();
     this.sessionState.update(current => current?.generation === snapshot.generation
       ? Object.freeze({ ...current, user }) : current);
     this.noticeState.set('');
@@ -282,7 +290,7 @@ export class AuthService {
     ++this.loginAttempt;
     ++this.generation;
     this.resetProfileOperations();
-    if (this.session()) this.cart.clear();
+    this.cart.clear();
     this.sessionState.set(null);
     this.noticeState.set('');
   }

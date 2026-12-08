@@ -1,4 +1,6 @@
-import { inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { catchError, EMPTY } from 'rxjs';
+import { inject, DestroyRef } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { HeroBanner } from '../../components/hero-banner/hero-banner';
 import { CategoryCard } from '../../components/category-card/category-card';
@@ -14,7 +16,11 @@ import { Component } from '@angular/core';
   styleUrl: './home-page.css',
 })
 export class HomePage {
-  private readonly productService = inject(ProductService);
-  readonly categories = this.productService.categories.filter(category => category.active);
-  readonly featuredProducts = this.productService.products.filter(product => product.active && product.featured);
+  readonly catalog = inject(ProductService);
+  private readonly destroyRef = inject(DestroyRef);
+  readonly categories = this.catalog.categories;
+  readonly featuredProducts = this.catalog.featuredProducts;
+
+  constructor() { this.refresh(); }
+  refresh(): void { this.catalog.refresh().pipe(catchError(() => EMPTY), takeUntilDestroyed(this.destroyRef)).subscribe(); }
 }

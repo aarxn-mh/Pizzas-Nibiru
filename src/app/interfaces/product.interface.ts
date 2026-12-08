@@ -1,3 +1,5 @@
+import type { Category } from './category.interface';
+
 export interface Product {
   readonly id: string;
   readonly name: string;
@@ -31,3 +33,21 @@ export const PRODUCT_IMAGE_OPTIONS = [
   { value: '/images/home/category-pasta.png', label: 'Pasta' },
   { value: '/images/home/category-burgers.png', label: 'Hamburguesa' },
 ] as const;
+
+export interface CatalogSnapshot {
+  readonly categories: readonly Category[];
+  readonly products: readonly Product[];
+  readonly confirmedAt: number;
+}
+export type CatalogPhase = 'idle' | 'loading' | 'refreshing' | 'ready' | 'error' | 'invalidated';
+export interface CatalogState {
+  readonly snapshot: CatalogSnapshot | null;
+  readonly phase: CatalogPhase;
+  readonly error: string;
+  readonly unverified: readonly string[];
+  readonly checking: readonly string[];
+}
+export interface ProductDetailState {
+  readonly status: 'loading' | 'ready' | 'not-found' | 'invalid' | 'legacy' | 'error';
+  readonly message?: string;
+}

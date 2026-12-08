@@ -1,3 +1,21 @@
+
+import { computed, signal } from '@angular/core';
+import { of } from 'rxjs';
+import { ProductService } from './product';
+const catalogForAccountTests = { provide: ProductService, useFactory: () => {
+  const categories = signal([{ id: '222222222222222222222222', name: 'Pizzas', description: 'Prueba', image: '/images/home/category-pizza.png', active: true }]);
+  const products = signal([
+    { id: '111111111111111111111111', name: 'Pizza de prueba', description: 'Prueba', price: 189, image: '/images/home/category-pizza.png', categoryId: categories()[0]!.id, available: true, active: true, featured: true },
+    { id: '333333333333333333333333', name: 'Pasta de prueba', description: 'Prueba', price: 129, image: '/images/home/category-pasta.png', categoryId: categories()[0]!.id, available: true, active: true, featured: true },
+  ]);
+  const snapshot = { categories: categories(), products: products(), confirmedAt: 1 };
+  return { categories, products, featuredProducts: computed(() => products().filter(product => product.featured)),
+    state: signal({ snapshot, phase: 'ready', error: '', checking: [], unverified: [] }), verified: signal(true), loading: signal(false), updating: signal(false), error: signal(''), hasSnapshot: signal(true),
+    refresh: () => of(snapshot), invalidate: () => {}, getHistoricalProduct: () => undefined,
+    getProductById: (id: string) => products().find(product => product.id === id), getCategoryById: (id: string) => categories().find(category => category.id === id),
+    loadProductDetail: () => of({ status: 'ready' }),
+  };
+} };
 import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse, HttpHeaders, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -18,7 +36,7 @@ describe('AuthService', () => {
     http.expectOne(api + '/auth/login').flush(response(changes));
   }
   beforeEach(() => {
-    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    TestBed.configureTestingModule({ providers: [catalogForAccountTests, provideHttpClient(), provideHttpClientTesting()] });
     auth = TestBed.inject(AuthService); http = TestBed.inject(HttpTestingController);
   });
   afterEach(() => { http.verify(); vi.useRealTimers(); });
@@ -79,13 +97,13 @@ describe('AuthService', () => {
   });
   it('applies the cart policy for guest, same user, different user, failed login and logout', () => {
     const cart = TestBed.inject(CartService);
-    cart.addProduct('pizza-pepperoni'); login(); expect(cart.totalQuantity()).toBe(0);
-    cart.addProduct('pizza-pepperoni', 2); login(); expect(cart.totalQuantity()).toBe(2);
+    cart.addProduct('111111111111111111111111'); login(); expect(cart.totalQuantity()).toBe(1); cart.clear();
+    cart.addProduct('111111111111111111111111', 2); login(); expect(cart.totalQuantity()).toBe(2);
     auth.login(credentials).subscribe({ error: () => {} });
     http.expectOne(api + '/auth/login').flush({}, { status: 401, statusText: 'Unauthorized' }); expect(cart.totalQuantity()).toBe(2);
     login({ user: { ...user, id: 'b' } }); expect(cart.totalQuantity()).toBe(0);
-    cart.addProduct('pizza-pepperoni'); auth.logout(); expect(cart.totalQuantity()).toBe(0);
-    cart.addProduct('pizza-pepperoni'); auth.logout(); expect(cart.totalQuantity()).toBe(1);
+    cart.addProduct('111111111111111111111111'); auth.logout(); expect(cart.totalQuantity()).toBe(0);
+    expect(cart.addProduct('111111111111111111111111')).toBe(true); auth.logout(); expect(cart.totalQuantity()).toBe(0);
   });
   it('expires from request start and cancels old timers after reauthentication', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] }); const start = Date.now();
@@ -132,7 +150,7 @@ describe('AuthService', () => {
 
   it('PATCH is deferred, sends only normalized allowed fields and preserves the session and cart', () => {
     login();
-    const cart = TestBed.inject(CartService); cart.addProduct('pizza-pepperoni', 2);
+    const cart = TestBed.inject(CartService); cart.addProduct('111111111111111111111111', 2);
     const before = auth.authenticationSnapshot()!;
     const input = { firstName: ' Nueva ', lastName: ' Persona ', phone: ' libre ' };
     const operation = auth.updateMe(input);
@@ -246,7 +264,7 @@ describe('AuthService', () => {
   for (const kind of ['email', 'password'] as const) {
     it(kind + ' sends an exact deferred PATCH and ends only its confirmed session', () => {
       login(); const before = auth.authenticationSnapshot()!;
-      const cart = TestBed.inject(CartService); cart.addProduct('pizza-pepperoni', 2);
+      const cart = TestBed.inject(CartService); cart.addProduct('111111111111111111111111', 2);
       const operation = kind === 'email' ? auth.changeEmail(emailInput) : auth.changePassword(passwordInput);
       http.expectNone(api + '/auth/me/' + kind); operation.subscribe();
       const req = http.expectOne(api + '/auth/me/' + kind);
@@ -354,5 +372,42 @@ describe('AuthService', () => {
       expect(storage).not.toHaveBeenCalled(); expect(log).not.toHaveBeenCalled(); expect(error).not.toHaveBeenCalled();
       expect(JSON.stringify(auth.sessionEnd())).not.toContain(passwordInput.currentPassword);
     } finally { storage.mockRestore(); log.mockRestore(); error.mockRestore(); }
+  });
+  it('preserves the current guest selection on failed login and adopts its current quantities on client confirmation', () => {
+    const cart = TestBed.inject(CartService), id = '1'.repeat(24);
+    cart.addProduct(id, 2); auth.login(credentials).subscribe({ error: () => {} });
+    http.expectOne(api + '/auth/login').flush({}, { status: 401, statusText: 'Unauthorized' });
+    expect(cart.totalQuantity()).toBe(2);
+    auth.login(credentials).subscribe(); const pending = http.expectOne(api + '/auth/login');
+    cart.increaseQuantity(id); const selection = cart.items(); pending.flush(response());
+    expect(cart.items()).toBe(selection); expect(cart.totalQuantity()).toBe(3);
+  });
+  it('clears guest selection on admin login and client selection on a confirmed role change', () => {
+    const cart = TestBed.inject(CartService), id = '1'.repeat(24);
+    cart.addProduct(id, 2); login({ user: { ...user, role: 'ADMIN_ROLE' } });
+    expect(cart.items()).toEqual([]); expect(cart.addProduct(id)).toBe(false);
+    login(); cart.addProduct(id, 3); auth.getMe().subscribe();
+    http.expectOne(api + '/auth/me').flush({ ok: true, user: { ...user, role: 'ADMIN_ROLE' } });
+    expect(cart.items()).toEqual([]); expect(cart.canPurchase()).toBe(false);
+  });
+  it('never adopts stale guest login replies after logout, another account or a newer attempt', () => {
+    const cart = TestBed.inject(CartService), id = '1'.repeat(24);
+    cart.addProduct(id, 2); auth.login(credentials).subscribe(); const old = http.expectOne(api + '/auth/login');
+    auth.logout(); cart.addProduct(id, 4); login({ user: { ...user, id: 'b' } });
+    old.flush(response()); expect(auth.user()?.id).toBe('b'); expect(cart.totalQuantity()).toBe(4);
+    auth.login(credentials).subscribe(); const before = http.expectOne(api + '/auth/login');
+    login({ user: { ...user, id: 'c' } }); cart.addProduct(id, 1); before.flush(response());
+    expect(auth.user()?.id).toBe('c'); expect(cart.totalQuantity()).toBe(1);
+  });
+  it('clears expired or revoked session selections and never revives them on a delayed login', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const cart = TestBed.inject(CartService), id = '1'.repeat(24);
+    login({ expiresIn: 1 }); cart.addProduct(id, 2);
+    auth.login(credentials).subscribe(); const pending = http.expectOne(api + '/auth/login');
+    vi.setSystemTime(Date.now() + 2000); pending.flush(response());
+    expect(auth.user()).toBeNull(); expect(cart.items()).toEqual([]);
+    cart.addProduct(id, 3); login(); const session = auth.authenticationSnapshot()!;
+    auth.invalidateIfCurrent(session.generation); expect(cart.items()).toEqual([]);
+    cart.addProduct(id, 4); auth.invalidateIfCurrent(session.generation); expect(cart.totalQuantity()).toBe(4);
   });
 });
