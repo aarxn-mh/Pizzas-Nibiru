@@ -8,6 +8,7 @@ import { publicCategoryRouter, adminCategoryRouter } from '../routes/category.ro
 import { publicProductRouter, adminProductRouter } from '../routes/product.routes.js';
 import { adminUserRouter } from '../routes/user.routes.js';
 import { adminCouponRouter } from '../routes/coupon.routes.js';
+import { checkoutRouter } from '../routes/checkout.routes.js';
 import { UserModel } from './user.model.js';
 import { CategoryModel } from './category.model.js';
 import { ProductModel } from './product.model.js';
@@ -38,7 +39,7 @@ export class Server {
 
   private middlewares(): void {
     this.app.use(cors({ origin: this.origin }));
-    this.app.use(['/api/auth/login', '/api/auth/me', '/api/admin/categories', '/api/admin/products', '/api/admin/users', '/api/admin/coupons'], (_request, response, next) => {
+    this.app.use(['/api/auth/login', '/api/auth/me', '/api/admin/categories', '/api/admin/products', '/api/admin/users', '/api/admin/coupons', '/api/checkout'], (_request, response, next) => {
       response.setHeader('Cache-Control', 'no-store');
       next();
     });
@@ -58,6 +59,7 @@ export class Server {
     this.app.use('/api/admin/products', adminProductRouter);
     this.app.use('/api/admin/users', adminUserRouter);
     this.app.use('/api/admin/coupons', adminCouponRouter);
+    this.app.use('/api/checkout', checkoutRouter);
   }
 
   private errorHandlers(): void {
