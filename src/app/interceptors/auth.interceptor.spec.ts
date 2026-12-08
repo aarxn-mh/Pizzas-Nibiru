@@ -165,4 +165,23 @@ describe('authInterceptor', () => {
       expect(auth.authenticationSnapshot()!.token).toBe('new');
     });
   }
+  for (const [method, suffix] of [['GET', ''], ['POST', ''], ['GET', '?active=false&available=false&category=' + 'a'.repeat(24)], ['GET', '/' + 'A'.repeat(24)], ['PATCH', '/' + 'a'.repeat(24)], ['DELETE', '/' + 'a'.repeat(24)]]) it('attaches JWT only to approved product operation ' + method + suffix, () => {
+    login(); const url = api + '/admin/products' + suffix; client.request(method!, url).subscribe(); const request = http.expectOne(url);
+    expect(request.request.headers.get('Authorization')).toBe('Bearer a'); request.flush({});
+  });
+  for (const [method, suffix] of [['PUT', ''], ['PATCH', ''], ['DELETE', ''], ['POST', '?active=true'], ['GET', '?active=false&active=true'], ['GET', '?category=' + 'a'.repeat(24) + '&category=' + 'b'.repeat(24)], ['GET', '?available=0'], ['GET', '?category=pizza'], ['GET', '?featured=true'], ['GET', '?active[]=true'], ['GET', '/' + 'a'.repeat(24) + '?active=true'], ['POST', '/' + 'a'.repeat(24)], ['GET', '/pizza'], ['GET', '/../categories'], ['GET', '/%2e%2e/categories'], ['GET', '-fake'], ['GET', '#fragment']]) it('does not authorize manipulated product operation ' + method + suffix, () => {
+    login(); const url = api + '/admin/products' + suffix; client.request(method!, url).subscribe(); const request = http.expectOne(url);
+    expect(request.request.headers.has('Authorization')).toBe(false); request.flush({});
+  });
+  it('keeps public product queries and other origins unauthenticated', () => {
+    login(); for (const url of [api + '/products', api + '/products/' + 'a'.repeat(24), 'https://evil.example/api/admin/products', 'http://localhost.evil.example/api/admin/products']) {
+      client.get(url).subscribe(); const request = http.expectOne(url); expect(request.request.headers.has('Authorization')).toBe(false); request.flush({});
+    }
+  });
+  it('handles product 401 by generation and never logs out for 403', () => {
+    login(); client.get(api + '/admin/products').subscribe({ error: () => {} }); http.expectOne(api + '/admin/products').flush({}, { status: 403, statusText: 'Forbidden' }); expect(auth.user()).not.toBeNull();
+    client.get(api + '/admin/products').subscribe({ error: () => {} }); const old = http.expectOne(api + '/admin/products'); login('new'); old.flush({}, { status: 401, statusText: 'Unauthorized' }); expect(auth.authenticationSnapshot()!.token).toBe('new');
+    client.get(api + '/admin/products').subscribe({ error: () => {} }); http.expectOne(api + '/admin/products').flush({}, { status: 401, statusText: 'Unauthorized' }); expect(auth.user()).toBeNull();
+  });
+
 });

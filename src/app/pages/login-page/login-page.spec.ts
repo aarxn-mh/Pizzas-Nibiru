@@ -254,4 +254,21 @@ describe('LoginPage', () => {
       expect(second.componentInstance.feedback()).toBe('');
     } finally { history.replaceState({}, ''); }
   });
+  for (const role of ['ADMIN_ROLE', 'CLIENT_ROLE']) it('returns to products only when live guard confirms ' + role, async () => {
+    const harness = await RouterTestingHarness.create(); const login = await harness.navigateByUrl('/login?returnUrl=%2Fadmin%2Fproductos', LoginPage);
+    login.form.setValue(validData); login.onSubmit(); const user = { id: 'a'.repeat(24), firstName: 'Ana', lastName: 'Demo', email: validData.email, phone: '123', role };
+    http.expectOne(environment.apiUrl + '/auth/login').flush({ ok: true, token: 'demo', expiresIn: 1800, user }); http.expectOne(environment.apiUrl + '/auth/me').flush({ ok: true, user });
+    await new Promise(resolve => setTimeout(resolve, 0)); http.expectOne(environment.apiUrl + '/auth/me').flush({ ok: true, user }); await harness.fixture.whenStable();
+    if (role === 'ADMIN_ROLE') {
+      http.expectOne(environment.apiUrl + '/admin/products').flush({ ok: true, products: [] }); http.expectOne(environment.apiUrl + '/admin/categories').flush({ ok: true, categories: [] }); await harness.fixture.whenStable();
+      expect(TestBed.inject(Router).url).toBe('/admin/productos');
+    } else expect(TestBed.inject(Router).url).toBe('/home');
+  });
+  for (const query of ['returnUrl=%2Fadmin%2Fproductos&returnUrl=%2Fadmin%2Fproductos', 'returnUrl=https%3A%2F%2Fevil.example', 'returnUrl=%2Fadmin%2Fproductos%2F', 'returnUrl=%2Fadmin%2Fproductos%3Fx%3D1']) it('rejects unsafe products return ' + query, async () => {
+    const harness = await RouterTestingHarness.create(); const login = await harness.navigateByUrl('/login?' + query, LoginPage); login.form.setValue(validData); login.onSubmit();
+    const user = { id: 'a'.repeat(24), firstName: 'Ana', lastName: 'Demo', email: validData.email, phone: '123', role: 'ADMIN_ROLE' };
+    http.expectOne(environment.apiUrl + '/auth/login').flush({ ok: true, token: 'demo', expiresIn: 1800, user }); http.expectOne(environment.apiUrl + '/auth/me').flush({ ok: true, user });
+    await harness.fixture.whenStable(); expect(TestBed.inject(Router).url).toBe('/home');
+  });
+
 });

@@ -11,6 +11,8 @@ import { authGuard } from './guards/auth-guard';
 import { adminGuard } from './guards/admin-guard';
 import { AdminCategoriesPage } from './pages/admin-categories-page/admin-categories-page';
 
+import { AdminProductsPage } from './pages/admin-products-page/admin-products-page';
+
 export const routes: Routes = [
     { path: '', redirectTo: 'home', pathMatch: 'full' },
     { path: 'home', component: HomePage },
@@ -21,5 +23,6 @@ export const routes: Routes = [
     { path: 'register', component: RegisterPage },
     { path: 'mi-cuenta', component: ProfilePage, canActivate: [authGuard] },
     { path: 'admin/categorias', component: AdminCategoriesPage, canActivate: [adminGuard] },
+    { path: 'admin/productos', component: AdminProductsPage, canActivate: [adminGuard] },
     { path: '**', component: NotFoundPage }
 ];

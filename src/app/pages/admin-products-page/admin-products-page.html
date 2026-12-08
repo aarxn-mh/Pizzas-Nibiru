@@ -1,1 +1,146 @@
-<p>admin-products-page works!</p>
+<section class="admin-page container" aria-labelledby="admin-title">
+  <nav class="admin-nav" aria-label="Administración">
+    <a routerLink="/admin/categorias">Categorías</a>
+    <a routerLink="/admin/productos" aria-current="page">Productos</a>
+  </nav>
+  <div class="heading">
+    <div><p class="eyebrow">Pizzas Nibiru · Administración</p><h1 id="admin-title">Administración de productos</h1>
+      <p>Gestiona los productos y sus categorías reales. Los estados se conservan de forma independiente.</p></div>
+    @if (hasAccess()) {
+      <button class="new-product" type="button" (click)="create()" [disabled]="!canChooseAction() || !categoriesReady() || categoriesLoading() || !activeCategories().length">Nuevo producto</button>
+    }
+  </div>
+  @if (feedback()) { <p class="notice success" role="status">{{ feedback() }}</p> }
+  @if (hasAccess()) {
+    <div class="toolbar">
+      <div class="filters">
+        <label>Categoría
+          <select #categoryFilterControl [value]="categoryFilter()" (change)="selectCategory(categoryFilterControl.value)" [disabled]="busy() || !categoriesReady()">
+            <option value="">Todas las categorías</option>
+            @for (category of categories(); track category.id) { <option [value]="category.id">{{ category.name }}{{ category.active ? '' : ' (inactiva)' }}</option> }
+            @if (categoryFilter() && categoriesReady() && !categoryFor(categoryFilter())) { <option [value]="categoryFilter()">Referencia sin categoría</option> }
+          </select>
+        </label>
+        <label>Estado
+          <select #stateFilter [value]="filter()" (change)="selectFilter($any(stateFilter.value))" [disabled]="busy()">
+            <option value="all">Todos</option><option value="active">Activos</option><option value="inactive">Inactivos</option>
+          </select>
+        </label>
+        <label>Disponibilidad
+          <select #availability [value]="availabilityFilter()" (change)="selectAvailability(availability.value)" [disabled]="busy()">
+            <option value="all">Todas</option><option value="active">Disponibles</option><option value="inactive">No disponibles</option>
+          </select>
+        </label>
+      </div>
+      <button class="secondary refresh-list" type="button" (click)="refresh()" [disabled]="busy()">Comprobar listado</button>
+    </div>
+    <div class="category-check">
+      <button class="secondary refresh-categories" type="button" (click)="refreshCategories()" [disabled]="busy() || categoriesLoading()">Actualizar categorías</button>
+      @if (categoriesLoading()) { <p role="status">Comprobando categorías…</p> }
+      @if (categoriesError()) { <p class="notice error categories-error" role="alert">{{ categoriesError() }}</p> }
+      @if (categoriesReady() && !activeCategories().length) { <p class="notice" role="status">No hay categorías activas para crear o reasignar productos. Activa o crea una desde Categorías.</p> }
+    </div>
+    @if (writeError()) { <p class="notice error write-error" role="alert">{{ writeError() }}</p> }
+    @if (uncertain()) { <p class="notice" role="status">El envío no se repetirá automáticamente. Usa «Comprobar listado» y revisa el resultado antes de repetirlo.</p> }
+    @if (editLoading()) { <p role="status">Consultando los datos actuales del producto…</p> }
+    @if (saving()) { <p class="pending" role="status">Guardando la operación. Espera la respuesta del servidor…</p> }
+    @if (confirmation(); as product) {
+      <section class="confirmation panel" aria-labelledby="deactivate-title">
+        <h2 id="deactivate-title">¿Desactivar «{{ product.name }}»?</h2>
+        <p>Dejará de aparecer públicamente. El documento se conserva, junto con su disponibilidad y estado destacado; podrás reactivarlo.</p>
+        <div class="actions">
+          <button class="confirm-deactivate" type="button" (click)="confirmDeactivate()" [disabled]="busy() || uncertain()">Confirmar desactivación</button>
+          <button class="secondary cancel-confirmation" type="button" (click)="cancel()" [disabled]="busy()">Cancelar</button>
+        </div>
+      </section>
+    }
+    <div class="workspace" [class.has-editor]="editor() !== 'none'">
+      <section class="panel catalogue" aria-labelledby="list-title" [attr.aria-busy]="loading()">
+        <h2 id="list-title">Listado de productos</h2>
+        @if (loading()) { <p class="list-loading" role="status">Cargando productos…</p> }
+        @else if (listError()) { <p class="notice error list-error" role="alert">{{ listError() }}</p><p>El listado no pudo actualizarse. Compruébalo sin repetir la escritura.</p> }
+        @else {
+          <p class="count">{{ loadedCount() }} productos en este listado según los filtros seleccionados.</p>
+          <ul class="product-list">
+            @for (product of products(); track product.id) {
+              <li><article class="product-row">
+                <img [src]="product.image" alt="" width="80" height="80">
+                <div class="copy"><h3>{{ product.name }}</h3><p>{{ product.description }}</p>
+                  <p class="price">{{ product.price | currency:'MXN':'symbol':'1.2-2':'es-MX' }}</p>
+                  <p class="category-name">{{ categoryLabel(product) }}</p>
+                  <div class="states">
+                    <span class="state" [class.inactive]="!product.active">{{ product.active ? 'Activo' : 'Inactivo' }}</span>
+                    <span class="state" [class.inactive]="!product.available">{{ product.available ? 'Disponible' : 'No disponible' }}</span>
+                    @if (product.featured) { <span class="state featured">Destacado</span> }
+                  </div>
+                  @if (categoriesReady()) {
+                    @if (!categoryFor(product.categoryId)) { <p class="visibility">No visible públicamente. Corrige su categoría desde Editar antes de guardar o reactivar.</p> }
+                    @else if (!categoryFor(product.categoryId)!.active) { <p class="visibility">No visible públicamente por su categoría inactiva. Sus estados individuales se conservan.</p> }
+                  }
+                </div>
+                <div class="row-actions">
+                  <button class="secondary edit-product" type="button" (click)="edit(product)" [disabled]="!canChooseAction()" [attr.aria-label]="'Editar ' + product.name">Editar</button>
+                  <button class="secondary availability-product" type="button" (click)="toggleAvailability(product)" [disabled]="!canChooseAction() || !categoriesReady()" [attr.aria-label]="(product.available ? 'Marcar no disponible: ' : 'Marcar disponible: ') + product.name">{{ product.available ? 'No disponible' : 'Disponible' }}</button>
+                  @if (product.active) { <button class="secondary deactivate-product" type="button" (click)="askDeactivate(product)" [disabled]="!canChooseAction()" [attr.aria-label]="'Desactivar ' + product.name">Desactivar</button> }
+                  @else { <button class="reactivate-product" type="button" (click)="reactivate(product)" [disabled]="!canChooseAction() || !categoriesReady()" [attr.aria-label]="'Reactivar ' + product.name">Reactivar</button> }
+                </div>
+              </article></li>
+            } @empty { <li class="empty" role="status">No hay productos para los filtros seleccionados.</li> }
+          </ul>
+        }
+      </section>
+      @if (editor() !== 'none') {
+        <section class="panel editor" aria-labelledby="editor-title">
+          <h2 id="editor-title">{{ editor() === 'create' ? 'Nuevo producto' : 'Editar producto' }}</h2>
+          <p>Nombre, descripción, precio, imagen y categoría son obligatorios. Los nombres pueden repetirse.</p>
+          <form [formGroup]="form" (ngSubmit)="save()" novalidate [attr.aria-busy]="saving()">
+            <div class="field"><label for="product-name">Nombre</label>
+              <input id="product-name" formControlName="name" autocomplete="off" [attr.aria-invalid]="fieldInvalid('name')" [attr.aria-describedby]="fieldInvalid('name') ? 'name-error' : null">
+              @if (fieldInvalid('name')) { <p class="field-error" id="name-error">Escribe un nombre que no esté vacío.</p> }
+            </div>
+            <div class="field"><label for="product-description">Descripción</label>
+              <textarea id="product-description" formControlName="description" rows="4" [attr.aria-invalid]="fieldInvalid('description')" [attr.aria-describedby]="fieldInvalid('description') ? 'description-error' : null"></textarea>
+              @if (fieldInvalid('description')) { <p class="field-error" id="description-error">Escribe una descripción que no esté vacía.</p> }
+            </div>
+            <div class="field"><label for="product-price">Precio en pesos mexicanos (MXN)</label>
+              <input id="product-price" type="text" inputmode="decimal" formControlName="price" autocomplete="off" [attr.aria-invalid]="fieldInvalid('price')" [attr.aria-describedby]="fieldInvalid('price') ? 'price-note price-error' : 'price-note'">
+              <p id="price-note">Importe mayor que cero, con punto decimal y hasta dos decimales efectivos. Ejemplo: 189.50.</p>
+              @if (fieldInvalid('price')) { <p class="field-error" id="price-error">Escribe un importe positivo representable en centavos, sin redondeos ni separadores de miles.</p> }
+            </div>
+            <div class="field"><label for="product-categoryId">Categoría</label>
+              <select id="product-categoryId" formControlName="categoryId" [attr.aria-invalid]="fieldInvalid('categoryId')" [attr.aria-describedby]="fieldInvalid('categoryId') ? 'category-note category-error' : 'category-note'">
+                <option value="">Selecciona una categoría</option>
+                @for (category of assignableCategories(); track category.id) { <option [value]="category.id">{{ category.name }}{{ category.active ? '' : ' (inactiva, asignación actual)' }}</option> }
+                @if (form.controls.categoryId.value && !categoryFor(form.controls.categoryId.value)) { <option [value]="form.controls.categoryId.value" disabled>{{ categoriesReady() ? 'Referencia inexistente: selecciona otra categoría' : 'Asignación pendiente de comprobar' }}</option> }
+              </select>
+              <p id="category-note">Solo se admiten nuevas asignaciones a categorías activas. Puedes conservar la actual si existe aunque esté inactiva.</p>
+              @if (fieldInvalid('categoryId')) { <p class="field-error" id="category-error">Comprueba las categorías y selecciona una asignación permitida.</p> }
+            </div>
+            <fieldset class="image-field" id="product-image" tabindex="-1" [attr.aria-describedby]="fieldInvalid('image') ? 'image-error' : 'image-note'">
+              <legend>Imagen</legend><p id="image-note">Selecciona una de las tres imágenes autorizadas.</p>
+              <div class="image-options">
+                @for (option of imageOptions; track option.value) {
+                  <label class="image-option"><input type="radio" formControlName="image" [value]="option.value"><img [src]="option.value" alt="" width="100" height="72"><span>{{ option.label }}</span></label>
+                }
+              </div>
+              @if (fieldInvalid('image')) { <p class="field-error" id="image-error">Selecciona una imagen permitida.</p> }
+            </fieldset>
+            @if (form.controls.image.valid) { <img class="preview" [src]="preview()" alt="Vista previa de la imagen seleccionada" width="238" height="160"> }
+            <label class="checkbox"><input type="checkbox" formControlName="active"> Producto activo</label>
+            <label class="checkbox"><input type="checkbox" formControlName="available"> Disponible para la venta</label>
+            <label class="checkbox"><input type="checkbox" formControlName="featured"> Destacado en Inicio</label>
+            <p class="count">El catálogo público actual sigue utilizando los datos locales de demostración. Esta administración guarda los productos reales de MongoDB.</p>
+            <div class="actions">
+              <button class="save-product" type="submit" [disabled]="busy() || uncertain() || !categoriesReady() || categoriesLoading()">{{ saving() ? 'Guardando…' : 'Guardar producto' }}</button>
+              <button class="secondary cancel-editor" type="button" (click)="cancel()" [disabled]="busy()">Cancelar</button>
+            </div>
+          </form>
+        </section>
+      }
+    </div>
+  } @else if (blocked() && auth.user()) {
+    <div class="panel blocked" role="status"><h2>Acceso administrativo bloqueado</h2><p>{{ permissionError() }}</p>
+      <button class="check-permissions" type="button" (click)="checkPermissions()" [disabled]="checkingPermissions()">{{ checkingPermissions() ? 'Comprobando permisos…' : 'Comprobar permisos' }}</button><a routerLink="/home">Volver al inicio</a>
+    </div>
+  } @else { <p role="status">Saliendo del área administrativa…</p> }
+</section>
