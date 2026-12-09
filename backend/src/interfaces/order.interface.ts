@@ -30,3 +30,7 @@ export interface OrderPagination { page: number; pageSize: 20; hasNext: boolean;
 export interface OrderListResponse { ok: true; orders: OrderDto[]; pagination: OrderPagination; }
 export interface OrderResponse { ok: true; order: OrderDto; }
 export interface OrderReadErrorResponse { ok: false; msg: string; }
+export interface CancelOrderResponse { ok: true; msg: string; order: OrderDto; }
+export interface OrderNotCancellableResponse {
+  ok: false; msg: string; code: 'ORDER_NOT_CANCELLABLE'; order: OrderDto;
+}

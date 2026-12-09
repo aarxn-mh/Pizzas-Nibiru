@@ -296,4 +296,110 @@ describe('Pedidos: MongoDB real aislado', { concurrency: false }, () => {
     await OrderModel.collection.updateOne({ _id: new mongoose.Types.ObjectId(created.data.order.id) }, { $set: { 'coupon.valueUnits': 2000 } });
     assert.equal((await get('/api/orders/' + created.data.order.id)).status, 500);
   });
+
+  async function cancel(id, bearer = token, options = {}) {
+    const r = await fetch(url + '/api/orders/' + id + '/cancel' + (options.query ?? ''), { method: 'PATCH',
+      headers: { ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}), ...options.headers }, ...(options.body === undefined ? {} : { body: options.body }) });
+    return { status: r.status, data: await r.json(), headers: r.headers };
+  }
+  it('cancela únicamente status y repetir no vuelve a escribir', async () => {
+    const b = await intent({ deliveryType: 'DELIVERY', address: 'Dirección histórica 123' }), created = await create(b), id = created.data.order.id;
+    const before = await OrderModel.collection.findOne({ _id: new mongoose.Types.ObjectId(id) });
+    const r = await cancel(id.toUpperCase()); assert.equal(r.status, 200); assert.equal(r.data.msg, 'El pedido está cancelado.');
+    assert.deepEqual(r.data.order, { ...created.data.order, status: 'CANCELLED' }); assert.equal(r.headers.get('cache-control'), 'no-store');
+    const after = await OrderModel.collection.findOne({ _id: before._id }); assert.deepEqual(after, { ...before, status: 'CANCELLED' });
+    mock.method(OrderModel, 'findOneAndUpdate', () => { throw Error('No escribir de nuevo'); });
+    const repeated = await cancel(id); assert.equal(repeated.status, 200); assert.deepEqual(repeated.data, r.data);
+    assert.deepEqual(await OrderModel.collection.findOne({ _id: before._id }), after); assert.equal(await OrderModel.countDocuments(), 1);
+  });
+  for (const status of ['CONFIRMED','PREPARING','READY','DELIVERED']) it('no cancela ' + status, async () => {
+    const [doc] = await seedOrders(1, { status }); mock.method(OrderModel, 'findOneAndUpdate', () => { throw Error('No escribir'); });
+    const r = await cancel(doc._id.toHexString()); assert.equal(r.status, 409); assert.equal(r.data.code, 'ORDER_NOT_CANCELLABLE'); assert.equal(r.data.order.status, status);
+    assert.deepEqual(await OrderModel.collection.findOne({ _id: doc._id }), doc);
+  });
+  it('dos solicitudes concurrentes producen una sola transición efectiva', async () => {
+    const [doc] = await seedOrders(1), original = OrderModel.findOneAndUpdate; let writes = 0;
+    mock.method(OrderModel, 'findOneAndUpdate', function(...args) {
+      assert.deepEqual(args[0], { _id: doc._id.toHexString(), user: user.id, status: 'PENDING' }); assert.deepEqual(args[1], { $set: { status: 'CANCELLED' } });
+      assert.deepEqual(args[2], { returnDocument: 'after', runValidators: true, upsert: false });
+      const query = original.apply(this, args), exec = query.exec; query.exec = async function(...params) { const result = await exec.apply(this, params); if (result) ++writes; return result; }; return query;
+    });
+    const results = await Promise.all([cancel(doc._id.toHexString()),cancel(doc._id.toHexString())]);
+    assert.deepEqual(results.map(r => r.status), [200,200]); assert.deepEqual(results[0].data, results[1].data); assert.equal(writes, 1);
+  });
+  for (const target of ['CONFIRMED','CANCELLED','PENDING','missing']) it('clasifica carrera de actualización sin coincidencia: ' + target, async () => {
+    const [doc] = await seedOrders(1); let attempts = 0; const original = OrderModel.findOneAndUpdate;
+    mock.method(OrderModel, 'findOneAndUpdate', function(...args) { const query = original.apply(this, args); query.exec = async () => {
+      ++attempts;
+      if (target === 'missing') await OrderModel.collection.deleteOne({ _id: doc._id });
+      else if (target !== 'PENDING') await OrderModel.collection.updateOne({ _id: doc._id }, { $set: { status: target } });
+      return null;
+    }; return query; });
+    const r = await cancel(doc._id.toHexString()); assert.equal(r.status, target === 'missing' ? 404 : target === 'CANCELLED' ? 200 : 409); assert.equal(attempts, 1);
+    if (target === 'PENDING') assert.match(r.data.msg, /cambio concurrente/);
+    if (r.status === 409) { assert.equal(r.data.code, 'ORDER_NOT_CANCELLABLE'); assert.equal(r.data.order.status, target); }
+  });
+  it('pedido ajeno e inexistente comparten el mismo 404', async () => {
+    const [doc] = await seedOrders(1); const other = await cancel(doc._id.toHexString(), otherToken), absent = await cancel(new mongoose.Types.ObjectId().toHexString());
+    assert.equal(other.status,404); assert.equal(absent.status,404); assert.deepEqual(other.data,absent.data); assert.deepEqual(other.data,{ok:false,msg:'Pedido no encontrado.'});
+    assert.equal((await OrderModel.collection.findOne({_id:doc._id})).status,'PENDING');
+  });
+  for (const id of ['bad','a'.repeat(23),'a'.repeat(25),'g'.repeat(24),'%20'+'a'.repeat(24)]) it('cancelación rechaza ID ' + id, async () => assert.equal((await cancel(id)).status,400));
+  for (const [label, contentType, body] of [['objeto','application/json','{}'],['null JSON','application/json','null'],['arreglo','application/json','[]'],
+    ['cadena JSON','application/json','"texto"'],['numero JSON','application/json','1'],['texto ignorado','text/plain','null'],['objeto ignorado','text/plain','{}'],
+    ['estado','application/json','{"status":"CANCELLED"}'],['usuario','application/json','{"userId":"otro"}'],['formulario','application/x-www-form-urlencoded','status=CANCELLED']])
+    it('cancelación rechaza contenido: ' + label, async () => { const [doc] = await seedOrders(1); const r = await cancel(doc._id.toHexString(),token,{headers:{'Content-Type':contentType},body}); assert.equal(r.status,400); assert.equal((await OrderModel.collection.findOne({_id:doc._id})).status,'PENDING'); });
+  for (const query of ['?x=1','?status=CANCELLED','?page=1','?x=1&x=2','?userId=otro']) it('cancelación rechaza consulta ' + query, async () => { const [doc] = await seedOrders(1); assert.equal((await cancel(doc._id.toHexString(),token,{query})).status,400); });
+  it('cancelación acepta contenido HTTP vacío con Content-Length 0', async () => {
+    const [doc] = await seedOrders(1); assert.equal((await cancel(doc._id.toHexString(),token,{headers:{'Content-Type':'application/json','Content-Length':'0'}})).status,200);
+  });
+  it('conserva errores 413 y 415 del parser y no-store', async () => {
+    const [doc] = await seedOrders(1);
+    for (const [headers,body,status] of [[{'Content-Type':'application/json'},JSON.stringify({text:'a'.repeat(110000)}),413],[{'Content-Type':'application/json','Content-Encoding':'unsupported'},'{}',415]]) {
+      const r = await cancel(doc._id.toHexString(),token,{headers,body}); assert.equal(r.status,status); assert.equal(r.headers.get('cache-control'),'no-store');
+    }
+  });
+  for (const [label,bearer,status] of [['visitante',()=>null,401],['inválido',()=> 'invalid',401],['administrador',()=>adminToken,403]])
+    it('cancelación autorización ' + label, async () => { const [doc] = await seedOrders(1); assert.equal((await cancel(doc._id.toHexString(),bearer())).status,status); assert.equal((await OrderModel.collection.findOne({_id:doc._id})).status,'PENDING'); });
+  for (const change of [{active:false},{tokenVersion:1}]) it('cancelación rechaza cuenta revocada '+JSON.stringify(change), async () => {
+    const [doc] = await seedOrders(1); await UserModel.updateOne({_id:user.id},{$set:change}); assert.equal((await cancel(doc._id.toHexString())).status,401);
+  });
+  it('cancelación rechaza token expirado', async () => { const [doc] = await seedOrders(1); mock.timers.enable({apis:['Date'],now:Date.now()+1900000}); assert.equal((await cancel(doc._id.toHexString())).status,401); });
+  for (const timing of ['before','after']) it('revocación '+timing+' de escribir', async () => {
+    const [doc] = await seedOrders(1), method = timing === 'before' ? 'findOne' : 'findOneAndUpdate', original = OrderModel[method]; let once = false;
+    mock.method(OrderModel,method,function(...args){const query=original.apply(this,args),exec=query.exec; query.exec=async function(...params){const result=await exec.apply(this,params); if(!once){once=true;await UserModel.updateOne({_id:user.id},{$inc:{tokenVersion:1}});}return result;};return query;});
+    assert.equal((await cancel(doc._id.toHexString())).status,401); assert.equal((await OrderModel.collection.findOne({_id:doc._id})).status,timing==='before'?'PENDING':'CANCELLED');
+  });
+  it('autoriza también cancelados, conflictos y pedidos inexistentes antes de responder', async () => {
+    for (const status of ['CANCELLED','CONFIRMED','missing']) {
+      await OrderModel.collection.deleteMany({}); await UserModel.updateOne({_id:user.id},{tokenVersion:0});
+      const docs = status === 'missing' ? [] : await seedOrders(1,{status}); const original=OrderModel.findOne;
+      mock.method(OrderModel,'findOne',function(...args){const query=original.apply(this,args),exec=query.exec;query.exec=async function(...params){const result=await exec.apply(this,params);await UserModel.updateOne({_id:user.id},{$inc:{tokenVersion:1}});return result;};return query;});
+      const r=await cancel(docs[0]?._id.toHexString()??'a'.repeat(24));assert.equal(r.status,401);assert.equal(r.data.order,undefined);mock.restoreAll();
+    }
+  });
+  it('total cero, históricos, filtros y recuperación del POST después de cancelar', async () => {
+    await CouponModel.create(coupon({valueUnits:10000}));const b=await intent({couponCode:'NIBIRU10'}),created=await create(b),id=created.data.order.id;
+    await ProductModel.updateOne({_id:product._id},{name:'Otro',priceCents:99999,active:false});await CategoryModel.updateOne({_id:category._id},{active:false});await CouponModel.updateOne({code:'NIBIRU10'},{active:false,valueUnits:1000,endDate:new Date('2020-01-01T00:00:00.000Z')});
+    for(const model of [ProductModel,CategoryModel,CouponModel])for(const method of ['find','findOne','findById'])mock.method(model,method,()=>{throw Error('No consultar catálogo');});
+    const r=await cancel(id);assert.equal(r.status,200);assert.equal(r.data.order.total,0);assert.deepEqual(r.data.order,{...created.data.order,status:'CANCELLED'});
+    assert.equal((await get('/api/orders?status=PENDING')).data.orders.length,0);assert.deepEqual((await get('/api/orders?status=CANCELLED')).data.orders,[r.data.order]);assert.deepEqual((await get('/api/orders/'+id)).data.order,r.data.order);
+    const replay=await create(b);assert.equal(replay.status,200);assert.deepEqual(replay.data.order,r.data.order);assert.equal(await OrderModel.countDocuments(),1);
+  });
+  it('solo cambia status, no elimina ni escribe en otras colecciones; DTO privado', async () => {
+    const [doc]=await seedOrders(1);const snapshot=async()=>Promise.all([UserModel,ProductModel,CategoryModel,CouponModel].map(m=>m.collection.find({}).sort({_id:1}).toArray()));const before=await snapshot();
+    for(const method of ['deleteOne','deleteMany','findOneAndDelete'])mock.method(OrderModel,method,()=>{throw Error('No eliminar');});
+    const r=await cancel(doc._id.toHexString());assert.equal(r.status,200);assert.deepEqual(await OrderModel.collection.findOne({_id:doc._id}),{...doc,status:'CANCELLED'});assert.deepEqual(await snapshot(),before);
+    for(const key of ['_id','__v','user','idempotencyKey','requestHash','tokenVersion','reference','valueUnits','priceCents'])assert.ok(!JSON.stringify(r.data).includes('"'+key+'"'));
+  });
+  it('datos históricos corruptos impiden escribir', async () => {
+    const [doc]=await seedOrders(1,{totalCents:1});mock.method(OrderModel,'findOneAndUpdate',()=>{throw Error('No escribir');});assert.equal((await cancel(doc._id.toHexString())).status,500);assert.equal((await OrderModel.collection.findOne({_id:doc._id})).status,'PENDING');
+  });
+  for(const method of ['findOne','findOneAndUpdate'])for(const [kind,error,status] of [['interno',new Error('privado'),500],['red',new mongoose.mongo.MongoNetworkError('simulado'),503]])
+    it('cancelación falla '+method+' '+kind,async()=>{const [doc]=await seedOrders(1);mock.method(OrderModel,method,()=>{throw error;});const r=await cancel(doc._id.toHexString());assert.equal(r.status,status);assert.ok(!r.data.msg.includes('privado'));});
+  it('respuesta perdida después de escribir se recupera sin otra transición',async()=>{
+    const [doc]=await seedOrders(1),original=OrderModel.findOneAndUpdate;mock.method(OrderModel,'findOneAndUpdate',function(...args){const q=original.apply(this,args),exec=q.exec;q.exec=async function(...params){await exec.apply(this,params);throw new mongoose.mongo.MongoNetworkError('Respuesta perdida simulada');};return q;});
+    assert.equal((await cancel(doc._id.toHexString())).status,503);mock.restoreAll();const r=await cancel(doc._id.toHexString());assert.equal(r.status,200);assert.equal(r.data.order.status,'CANCELLED');assert.equal(await OrderModel.countDocuments(),1);
+  });
+  it('cancelación con desconexión real devuelve 503',async()=>{const [doc]=await seedOrders(1);await mongoose.disconnect();try{assert.equal((await cancel(doc._id.toHexString())).status,503);}finally{await mongoose.connect(uri);}});
 });

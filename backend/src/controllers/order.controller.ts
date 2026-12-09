@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import mongoose, { Types } from 'mongoose';
 import type { AuthLocals } from '../interfaces/auth.interface.js';
-import type { AcceptedQuote, OrderListResponse, OrderResponse, OrderReadErrorResponse } from '../interfaces/order.interface.js';
+import type { AcceptedQuote, OrderListResponse, OrderResponse, OrderReadErrorResponse, CancelOrderResponse, OrderNotCancellableResponse } from '../interfaces/order.interface.js';
 import { OrderModel } from '../models/order.model.js';
 import { UserModel } from '../models/user.model.js';
 import { normalizeOrderRequest, orderRequestHash, quoteFingerprint, toOrderDto, normalizeOrderFilters, normalizeOrderId, assertHistoricalOrder } from '../helpers/order.helper.js';
@@ -80,10 +80,10 @@ export async function createOrder(request: Request, response: Response<unknown, 
   }
 }
 
-type ReadResponse = Response<OrderListResponse | OrderResponse | OrderReadErrorResponse, AuthLocals>;
+type ReadResponse = Response<OrderListResponse | OrderResponse | OrderReadErrorResponse | CancelOrderResponse | OrderNotCancellableResponse, AuthLocals>;
 const historicalFields = '_id items subtotalCents discountCents totalCents coupon deliveryType address paymentMethod status createdAt';
 
-async function authorizeOrderRead(response: ReadResponse, identity: string, version: number | undefined): Promise<boolean> {
+async function authorizeOrderAccess(response: ReadResponse, identity: string, version: number | undefined): Promise<boolean> {
   const user = await UserModel.findById(identity).select('active role +tokenVersion').lean();
   if (response.locals.authUser?.id !== identity || !user || user.active !== true || !Number.isSafeInteger(version) ||
       (version ?? -1) < 0 || response.locals.authTokenVersion !== version || user.tokenVersion !== version) {
@@ -101,6 +101,53 @@ function orderReadFailure(response: ReadResponse, error: unknown): void {
   response.status(unavailable ? 503 : 500).json({ ok: false, msg: unavailable ? 'Servicio temporalmente no disponible.' : 'No se pudieron consultar los pedidos.' });
 }
 
+export async function cancelOrder(request: Request, response: ReadResponse): Promise<void> {
+  const actor = response.locals.authUser, version = response.locals.authTokenVersion;
+  if (!actor) { response.status(401).json({ ok: false, msg: 'Autenticación requerida.' }); return; }
+  
+  const identity = actor.id, id = normalizeOrderId(request.params.id);
+  
+  // body puede ser undefined si el parser ignora text/plain: comprobar también el transporte.
+  const length = request.headers['content-length'];
+  
+  // express.json() puede producir {} para una entidad vacía con Content-Length: 0.
+  // El texto JSON null tiene bytes (longitud positiva) y nunca se considera vacío.
+  if (!id || (request.body !== undefined && length !== '0') || request.headers['transfer-encoding'] !== undefined ||
+      (length !== undefined && length !== '0') || Object.keys(request.query).length || new URLSearchParams(request.originalUrl.split('?')[1] ?? '').size) {
+    response.status(400).json({ ok: false, msg: 'La cancelación requiere un identificador válido, sin cuerpo ni parámetros de consulta.' }); return;
+  }
+  
+  const filter = { _id: id, user: identity };
+  const respond = (value: unknown): void => {
+    if (!value) { response.status(404).json({ ok: false, msg: 'Pedido no encontrado.' }); return; }
+    assertHistoricalOrder(value);
+    const order = toOrderDto(value);
+    if (order.status === 'CANCELLED') response.status(200).json({ ok: true, msg: 'El pedido está cancelado.', order });
+    else response.status(409).json({ ok: false, code: 'ORDER_NOT_CANCELLABLE', order,
+      msg: order.status === 'PENDING' ? 'La actualización no se completó por un cambio concurrente. Comprueba nuevamente el pedido antes de reintentar.' : 'El estado actual del pedido no permite cancelarlo.' });
+  };
+  
+  try {
+    const original = await OrderModel.findOne(filter).select(historicalFields).lean();
+    if (!await authorizeOrderAccess(response, identity, version)) return;
+    if (!original) { respond(null); return; }
+    assertHistoricalOrder(original);
+    if (original.status !== 'PENDING') { respond(original); return; }
+    
+    // La condición se comprueba en la escritura: una lectura previa no reserva el estado.
+    const updated = await OrderModel.findOneAndUpdate({ ...filter, status: 'PENDING' }, { $set: { status: 'CANCELLED' } },
+      { returnDocument: 'after', runValidators: true, upsert: false }).select(historicalFields).lean();
+    const current = updated ?? await OrderModel.findOne(filter).select(historicalFields).lean();
+    
+    // Puede revocarse la cuenta después de escribir. Un error no implica que no hubo cancelación.
+    if (!await authorizeOrderAccess(response, identity, version)) return;
+    respond(current);
+  } catch (error: unknown) {
+    const unavailable = mongoose.connection.readyState !== 1 || error instanceof mongoose.mongo.MongoNetworkError || error instanceof mongoose.mongo.MongoServerSelectionError;
+    response.status(unavailable ? 503 : 500).json({ ok: false, msg: 'No se pudo confirmar el resultado de la cancelación. Comprueba el estado del pedido antes de reintentar.' });
+  }
+}
+
 export async function getOrders(request: Request, response: ReadResponse): Promise<void> {
   const actor = response.locals.authUser, version = response.locals.authTokenVersion;
   if (!actor) { response.status(401).json({ ok: false, msg: 'Autenticación requerida.' }); return; }
@@ -112,7 +159,7 @@ export async function getOrders(request: Request, response: ReadResponse): Promi
     // El índice (user, createdAt, _id) mantiene el orden, pero no congela páginas entre peticiones.
     const records = await OrderModel.find({ user: identity, ...(filters.status ? { status: filters.status } : {}) })
       .select(historicalFields).sort({ createdAt: -1, _id: -1 }).skip((filters.page - 1) * 20).limit(21).lean();
-    if (!await authorizeOrderRead(response, identity, version)) return;
+    if (!await authorizeOrderAccess(response, identity, version)) return;
     const orders = records.slice(0, 20).map(record => { assertHistoricalOrder(record); return toOrderDto(record); });
     response.status(200).json({ ok: true, orders, pagination: { page: filters.page, pageSize: 20, hasNext: records.length > 20 } });
   } catch (error: unknown) { orderReadFailure(response, error); }
@@ -129,7 +176,7 @@ export async function getOrderById(request: Request, response: ReadResponse): Pr
   try {
     const record = await OrderModel.findOne({ _id: id, user: identity }).select(historicalFields).lean();
     // También comprobar permisos antes de responder vacío o 404. 
-    if (!await authorizeOrderRead(response, identity, version)) return;
+    if (!await authorizeOrderAccess(response, identity, version)) return;
     if (!record) { response.status(404).json({ ok: false, msg: 'Pedido no encontrado.' }); return; }
     assertHistoricalOrder(record);
     response.status(200).json({ ok: true, order: toOrderDto(record) });
