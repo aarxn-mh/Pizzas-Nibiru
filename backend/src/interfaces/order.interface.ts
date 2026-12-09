@@ -23,3 +23,10 @@ export interface OrderDto extends Omit<CheckoutQuoteResponse['quote'], 'coupon'>
   id: string; coupon: { code: string; discountType: 'PERCENTAGE' | 'FIXED_AMOUNT'; value: number } | null;
   deliveryType: 'PICKUP' | 'DELIVERY'; address?: string; paymentMethod: 'CASH'; status: OrderStatus; createdAt: string;
 }
+
+export type OrderReadData = Omit<OrderData, 'user' | 'idempotencyKey' | 'requestHash'> & { _id: Types.ObjectId };
+export interface OrderListFilters { status?: OrderStatus; page: number; }
+export interface OrderPagination { page: number; pageSize: 20; hasNext: boolean; }
+export interface OrderListResponse { ok: true; orders: OrderDto[]; pagination: OrderPagination; }
+export interface OrderResponse { ok: true; order: OrderDto; }
+export interface OrderReadErrorResponse { ok: false; msg: string; }

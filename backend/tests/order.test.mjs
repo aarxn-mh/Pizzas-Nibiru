@@ -164,4 +164,136 @@ describe('Pedidos: MongoDB real aislado', { concurrency: false }, () => {
     for (const change of [{ quantity: '2' }, { unitPriceCents: '20000' }, { image: '/bad.png' }, { lineSubtotalCents: 1 }]) await assert.rejects(new OrderModel({ ...raw, items: [{ ...raw.items[0], ...change }] }).validate());
     assert.throws(() => new OrderModel({ ...raw, extra: true })); await assert.rejects(new OrderModel({ ...raw, items: [{ ...raw.items[0], extra: true }] }).validate());
   });
+
+  async function get(path = '/api/orders', bearer = token) {
+    const r = await fetch(url + path, { headers: bearer ? { Authorization: `Bearer ${bearer}` } : {} });
+    return { status: r.status, data: await r.json(), headers: r.headers };
+  }
+  async function seedOrders(count, changes = {}) {
+    const docs = Array.from({ length: count }, (_, i) => ({ _id: new mongoose.Types.ObjectId((i + 1).toString(16).padStart(24, '0')),
+      user: new mongoose.Types.ObjectId(user.id), items: [{ product: product._id, name: product.name, image, quantity: 2, unitPriceCents: 20000, lineSubtotalCents: 40000 }],
+      subtotalCents: 40000, discountCents: 0, totalCents: 40000, deliveryType: 'PICKUP', paymentMethod: 'CASH', status: 'PENDING',
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)), idempotencyKey: randomUUID(), requestHash: 'a'.repeat(64), ...changes }));
+    if (docs.length) await OrderModel.collection.insertMany(docs); return docs;
+  }
+  it('GET vacío: contratos, página predeterminada y no-store', async () => {
+    const r = await get(); assert.equal(r.status, 200); assert.deepEqual(r.data, { ok: true, orders: [], pagination: { page: 1, pageSize: 20, hasNext: false } });
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+  });
+  for (const count of [19,20,21,40,41]) it('paginación estable de ' + count + ' pedidos', async () => {
+    const docs = await seedOrders(count), all = [];
+    mock.method(OrderModel, 'countDocuments', () => { throw Error('No contar para paginar'); });
+    for (let page = 1; page <= Math.ceil(count / 20) + 1; page++) {
+      const r = await get('/api/orders?page=' + page); assert.equal(r.status, 200);
+      const expected = Math.min(20, Math.max(0, count - (page - 1) * 20)); assert.equal(r.data.orders.length, expected);
+      assert.deepEqual(r.data.pagination, { page, pageSize: 20, hasNext: page * 20 < count }); all.push(...r.data.orders.map(o => o.id));
+    }
+    assert.deepEqual(all, docs.reverse().map(o => o._id.toHexString())); assert.equal(new Set(all).size, count);
+  });
+  it('desempata fechas por ObjectId descendente', async () => {
+    const docs = await seedOrders(3, { createdAt: new Date('2026-01-01T00:00:00.000Z') }); const r = await get();
+    assert.deepEqual(r.data.orders.map(o => o.id), docs.reverse().map(d => d._id.toHexString()));
+  });
+  for (const status of ['PENDING','CONFIRMED','PREPARING','READY','DELIVERED','CANCELLED']) it('filtra estado ' + status + ', propietario y página', async () => {
+    const docs = await seedOrders(23, { status }); await seedOrders(0);
+    const other = originalUsers.find(u => u.email === 'two@example.com');
+    await OrderModel.collection.insertOne({ ...docs[0], _id: new mongoose.Types.ObjectId(), user: other._id, idempotencyKey: randomUUID() });
+    await OrderModel.collection.insertOne({ ...docs[0], _id: new mongoose.Types.ObjectId(), status: status === 'PENDING' ? 'READY' : 'PENDING', idempotencyKey: randomUUID() });
+    const r = await get('/api/orders?status=' + status + '&page=2'); assert.equal(r.status, 200); assert.equal(r.data.orders.length, 3);
+    assert.ok(r.data.orders.every(o => o.status === status)); assert.deepEqual(r.data.orders.map(o => o.id), docs.slice(0,3).reverse().map(o => o._id.toHexString()));
+  });
+  it('detalle propio admite ID mayúscula y conserva DTO de creación', async () => {
+    const created = await create(await intent({ deliveryType: 'DELIVERY', address: 'Calle ficticia 123' }));
+    const r = await get('/api/orders/' + created.data.order.id.toUpperCase()); assert.equal(r.status, 200); assert.deepEqual(r.data, { ok: true, order: created.data.order });
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+  });
+  it('propiedad: listado aislado y mismo 404 para pedido ajeno e inexistente', async () => {
+    const b = await intent(), own = await create(b), other = await send('/api/orders', { ...b, idempotencyKey: randomUUID() }, otherToken);
+    assert.deepEqual((await get()).data.orders.map(o => o.id), [own.data.order.id]); assert.deepEqual((await get('/api/orders', otherToken)).data.orders.map(o => o.id), [other.data.order.id]);
+    const denied = await get('/api/orders/' + other.data.order.id), missing = await get('/api/orders/' + new mongoose.Types.ObjectId().toHexString());
+    assert.equal(denied.status, 404); assert.equal(missing.status, 404); assert.deepEqual(denied.data, missing.data); assert.deepEqual(missing.data, { ok: false, msg: 'Pedido no encontrado.' });
+  });
+  for (const query of ['status=', 'status=Pendiente','status=UNKNOWN','status=PENDING&status=READY','status=PENDING&status=PENDING',
+    'status[]=PENDING','status[$ne]=PENDING','userId=' + 'a'.repeat(24),'email=x','role=CLIENT_ROLE','q=x','pageSize=1','page=', 'page=0','page=-1',
+    'page=1.0','page=1.5','page=1e2','page=01','page=+1','page=%201','page=1%20','page=NaN','page=Infinity','page=9007199254740992',
+    'page=9007199254740991','page=450359962737051','page=1&page=2','page[]=1','page[$gt]=1']) it('GET rechaza consulta ' + query, async () => {
+      const r = await get('/api/orders?' + query); assert.equal(r.status, 400); assert.deepEqual(Object.keys(r.data).sort(), ['msg','ok']);
+    });
+  for (const id of ['bad','a'.repeat(23),'a'.repeat(25),'g'.repeat(24),'%20' + 'a'.repeat(24)]) it('GET ID inválido ' + id, async () => assert.equal((await get('/api/orders/' + id)).status, 400));
+  for (const query of ['page=1','status=PENDING','x=1','page=1&page=1']) it('detalle no admite ' + query, async () => assert.equal((await get('/api/orders/' + 'a'.repeat(24) + '?' + query)).status, 400));
+  for (const path of ['/api/orders', '/api/orders/' + 'a'.repeat(24)]) {
+    for (const [label, bearer, status] of [['visitante', () => null, 401],['inválido', () => 'invalid', 401],['administrador', () => adminToken, 403]])
+      it('GET autorización ' + label + ' ' + path, async () => { const r = await get(path, bearer()); assert.equal(r.status, status); assert.equal(r.headers.get('cache-control'), 'no-store'); });
+    for (const change of [{ active: false }, { tokenVersion: 1 }]) it('GET rechaza cuenta revocada ' + JSON.stringify(change) + path, async () => {
+      await UserModel.updateOne({ _id: user.id }, { $set: change }); assert.equal((await get(path)).status, 401);
+    });
+    it('GET rechaza JWT expirado ' + path, async () => {
+      mock.timers.enable({ apis: ['Date'], now: Date.now() + 1900000 }); assert.equal((await get(path)).status, 401);
+    });
+  }
+  for (const scenario of ['list-empty','list-full','detail-own','detail-missing']) it('revalida cuenta después de leer: ' + scenario, async () => {
+    const docs = scenario === 'list-full' || scenario === 'detail-own' ? await seedOrders(1) : [];
+    const method = scenario.startsWith('list') ? 'find' : 'findOne', original = OrderModel[method];
+    mock.method(OrderModel, method, function(...args) {
+      const query = original.apply(this, args), exec = query.exec;
+      query.exec = async function(...params) { const result = await exec.apply(this, params); await UserModel.updateOne({ _id: user.id }, { $inc: { tokenVersion: 1 } }); return result; }; return query;
+    });
+    const path = scenario.startsWith('list') ? '/api/orders' : '/api/orders/' + (docs[0]?._id.toHexString() ?? 'a'.repeat(24));
+    const r = await get(path); assert.equal(r.status, 401); assert.deepEqual(Object.keys(r.data).sort(), ['msg','ok']);
+  });
+  it('históricos independientes de catálogo, cupón y perfil; total cero', async () => {
+    await CouponModel.create(coupon({ valueUnits: 10000 })); const created = await create(await intent({ couponCode: 'NIBIRU10' }));
+    await ProductModel.updateOne({ _id: product._id }, { name: 'Otro', priceCents: 99900, active: false, available: false }); await CategoryModel.updateOne({ _id: category._id }, { active: false });
+    await CouponModel.updateOne({ code: 'NIBIRU10' }, { active: false, valueUnits: 1000, endDate: new Date('2020-01-01T00:00:00.000Z') });
+    await UserModel.updateOne({ _id: user.id }, { firstName: 'Nombre nuevo', phone: '456' });
+    for (const model of [ProductModel, CategoryModel, CouponModel]) for (const method of ['find','findOne','findById']) mock.method(model, method, () => { throw Error('No consultar catálogo'); });
+    mock.method(OrderModel.prototype, 'validate', () => { throw Error('No validar documento completo'); });
+    const r = await get('/api/orders/' + created.data.order.id); assert.equal(r.status, 200); assert.deepEqual(r.data.order, created.data.order);
+    assert.equal(r.data.order.total, 0); assert.deepEqual((await get()).data.orders, [created.data.order]);
+  });
+  it('GET no realiza escrituras y proyecta sin campos privados', async () => {
+    const created = await create(await intent());
+    const snapshot = async () => { const names = (await mongoose.connection.db.listCollections().toArray()).map(c => c.name).sort(); return Promise.all(names.map(async name => ({ name, docs: await mongoose.connection.db.collection(name).find({}).sort({ _id: 1 }).toArray() }))); };
+    const before = await snapshot();
+    for (const method of ['find','findOne']) { const original = OrderModel[method]; mock.method(OrderModel, method, function(...args) { const query = original.apply(this, args), exec = query.exec; query.exec = async function(...params) {
+      const value = await exec.apply(this, params); for (const doc of Array.isArray(value) ? value : value ? [value] : []) {
+        assert.equal(doc.idempotencyKey, undefined); assert.equal(doc.requestHash, undefined); assert.equal(doc.user, undefined);
+      } return value; }; return query; }); }
+    for (const path of ['/api/orders','/api/orders/' + created.data.order.id]) {
+      const r = await get(path); assert.equal(r.status, 200); const dto = r.data.order ?? r.data.orders[0]; assert.deepEqual(dto, created.data.order);
+      for (const key of ['idempotencyKey','requestHash','tokenVersion','_id','__v','reference','priceCents','valueUnits','user']) assert.ok(!JSON.stringify(r.data).includes('"' + key + '"'));
+    }
+    assert.deepEqual(await snapshot(), before);
+  });
+  for (const change of [{ totalCents: 1 },{ subtotalCents: '40000' },{ discountCents: 10 },{ items: [] },{ status: 'UNKNOWN' },{ createdAt: 'invalid' },{ paymentMethod: 'CARD' },{ address: 'No corresponde' }])
+    it('datos internos inconsistentes producen 500: ' + JSON.stringify(change), async () => {
+      const [doc] = await seedOrders(1); await OrderModel.collection.updateOne({ _id: doc._id }, { $set: change });
+      for (const path of ['/api/orders', '/api/orders/' + doc._id.toHexString()]) { const r = await get(path); assert.equal(r.status, 500); assert.deepEqual(Object.keys(r.data).sort(), ['msg','ok']); }
+    });
+  for (const [method, path] of [['find','/api/orders'],['findOne','/api/orders/' + 'a'.repeat(24)]]) {
+    for (const [label, error, status] of [['interno', new Error('detalle privado'),500],['red',new mongoose.mongo.MongoNetworkError('red simulada'),503]])
+      it('GET fallo simulado ' + method + ' ' + label, async () => { mock.method(OrderModel, method, () => { throw error; }); const r = await get(path); assert.equal(r.status, status); assert.ok(!r.data.msg.includes('privado')); });
+  }
+  it('GET desconexión real de MongoDB', async () => {
+    await mongoose.disconnect(); try { for (const path of ['/api/orders','/api/orders/' + 'a'.repeat(24)]) assert.equal((await get(path)).status, 503); }
+    finally { await mongoose.connect(uri); }
+  });
+  for (const [change, status] of [[{ active: false },401],[{ role: 'ADMIN_ROLE' },403],[{ tokenVersion: null },401]]) {
+    for (const method of ['find','findOne']) it('última comprobación ' + method + ' ' + JSON.stringify(change), async () => {
+      const [doc] = await seedOrders(1), original = OrderModel[method];
+      mock.method(OrderModel, method, function(...args) { const query = original.apply(this, args), exec = query.exec;
+        query.exec = async function(...params) { const result = await exec.apply(this, params); await UserModel.collection.updateOne({ _id: new mongoose.Types.ObjectId(user.id) }, { $set: change }); return result; }; return query; });
+      const r = await get(method === 'find' ? '/api/orders' : '/api/orders/' + doc._id.toHexString()); assert.equal(r.status, status); assert.equal(r.data.order, undefined); assert.equal(r.data.orders, undefined);
+    });
+  }
+  for (const change of [{ quantity: 0 },{ quantity: '2' },{ unitPriceCents: 1 },{ lineSubtotalCents: 1 },{ product: 'invalid' },{ name: '' },{ image: '/invalid.png' }])
+    it('rechaza línea histórica corrupta ' + JSON.stringify(change), async () => {
+      const [doc] = await seedOrders(1); await OrderModel.collection.updateOne({ _id: doc._id }, { $set: { items: [{ ...doc.items[0], ...change }] } });
+      assert.equal((await get('/api/orders/' + doc._id.toHexString())).status, 500);
+    });
+  it('valida descuento con términos históricos y rechaza inconsistencias del cupón', async () => {
+    await CouponModel.create(coupon()); const created = await create(await intent({ couponCode: 'NIBIRU10' }));
+    await OrderModel.collection.updateOne({ _id: new mongoose.Types.ObjectId(created.data.order.id) }, { $set: { 'coupon.valueUnits': 2000 } });
+    assert.equal((await get('/api/orders/' + created.data.order.id)).status, 500);
+  });
 });
