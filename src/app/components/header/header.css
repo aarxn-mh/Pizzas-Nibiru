@@ -47,10 +47,94 @@ nav a:hover { text-decoration: underline; }
   nav.is-open { flex-direction: column; }
   nav a { flex: none; font-size: 16px; }
 }
-.account { flex-direction: column; gap: 0; min-width: 0; min-height: 68px; padding-inline: 12px; }
-.account-name { display: block; padding-block: 4px; min-height: 24px; max-width: 100%; font-size: 12px; line-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-underline-offset: 3px; }
-.logout { min-height: 44px; border: 0; background: transparent; color: inherit; font: inherit; font-size: 14px; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
-.logout:hover { font-weight: 700; }
+.login.account {
+  box-sizing: border-box;
+  flex-direction: row; /* Coloca Mi cuenta y Cerrar sesión lado a lado */
+  align-items: center;
+  gap: 6px;
+  width: auto; /* Permite que se adapte al ancho de ambos elementos */
+  max-width: 340px;
+  min-width: 0;
+  height: 61px; /* Misma altura que el botón de Iniciar sesión */
+  padding: 6px;
+  border: 1px solid #ffffff26;
+  border-radius: 18px; /* Misma forma de píldora */
+  box-shadow: 0 4px 14px #03081f12;
+}
+
+.account .account-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  height: 100%;
+  padding: 4px 12px 4px 6px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 11px;
+  transition: background-color .18s ease;
+}
+
+.account .logout {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-shrink: 0;
+  width: auto;
+  height: 100%;
+  padding: 0 14px;
+  border: 1px solid #ffffff26;
+  border-radius: 10px;
+  background: #ffffff0d;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .18s ease, border-color .18s ease;
+}
+.account .account-avatar { display: grid; place-items: center; flex: 0 0 32px; height: 32px; border: 1px solid #fc8a0666; border-radius: 50%; background: #fc8a061a; color: var(--orange); }
+.account svg { flex-shrink: 0; width: 19px; height: 19px; }
+.account .account-copy { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.account .account-caption { color: #d7d9e0; font-size: 10px; font-weight: 400; line-height: 1.3; }
+.account .account-user { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; line-height: 1.4; }
+.account .account-chevron { width: 14px; height: 14px; color: var(--orange); }
+
+.account .account-name:hover { background: #ffffff12; }
+.account .logout:hover { background: #fc8a0626; border-color: var(--orange); }
+.account .account-name:focus-visible,.account .logout:focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
+@media (max-width: 1100px) {
+  .login.account { flex-direction: row; gap: 4px; height: 77px; border: 1px solid #03081f1a; border-radius: 14px 0 0 14px; box-shadow: none; }
+  .account .account-name { flex: 1; width: auto; gap: 6px; padding: 4px; }
+  .account .account-avatar { flex-basis: 28px; height: 28px; border-color: #03081f33; background: #ffffff40; color: var(--ink); }
+  .account .account-caption { color: var(--ink); }
+  .account .account-chevron { display: none; }
+  .account .logout { flex: 0 0 44px; width: 44px; padding: 8px; border-color: #03081f26; background: #ffffff40; }
+  .account .logout-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .account .account-name:hover,.account .logout:hover { background: #ffffff70; }
+  .account .logout:hover { border-color: var(--ink); }
+  .account .account-name:focus-visible,.account .logout:focus-visible { outline-color: var(--ink); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .account .account-name,.account .logout { transition: none; }
+}
+.login-guest { box-sizing: border-box; padding: 10px; gap: 12px; border: 1px solid #ffffff26; border-radius: 18px; box-shadow: 0 4px 14px #03081f12; font-size: 14px; font-weight: 600; transition: background-color .18s ease, border-color .18s ease; }
+.login-guest .login-avatar { display: grid; place-items: center; flex: 0 0 32px; height: 32px; border: 1px solid #fc8a0666; border-radius: 50%; background: #fc8a061a; color: var(--orange); }
+.login-guest svg { width: 19px; height: 19px; }
+.login-guest:hover { background: #111831; border-color: var(--orange); }
+.login-guest:focus-visible { outline: 3px solid var(--orange); outline-offset: 3px; }
+@media (max-width: 1100px) {
+  .login-guest { border-color: #03081f1a; border-radius: 14px 0 0 14px; box-shadow: none; gap: 8px; }
+  .login-guest .login-avatar { flex-basis: 28px; height: 28px; border-color: #03081f33; background: #ffffff40; color: var(--ink); }
+  .login-guest:hover { background: #ffa52e; border-color: #03081f55; }
+  .login-guest:focus-visible { outline-color: var(--ink); }
+}
+@media (prefers-reduced-motion: reduce) { .login-guest { transition: none; } }
 .session-notice { font-size: 14px; line-height: 1.7; padding: 16px; background: #fff4e6; grid-column: 1 / -1; }
 @media (min-width: 1101px) {
   .navigation-row { min-height: 140px; height: auto; padding-block: 22px; }

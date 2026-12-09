@@ -23,6 +23,7 @@
 
       <nav aria-label="Accesos">
         <h2>Tu cuenta</h2>
+        @if (auth.role() === 'CLIENT_ROLE') { <a routerLink="/mis-pedidos">Mis pedidos</a> }
         <a routerLink="/register">Registro</a>
         <a routerLink="/login">Iniciar sesión</a>
         @if (auth.role() !== 'ADMIN_ROLE') { <a routerLink="/carrito">Carrito</a> }

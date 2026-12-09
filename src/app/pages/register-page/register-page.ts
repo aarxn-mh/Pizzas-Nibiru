@@ -30,9 +30,10 @@ export class RegisterPage {
     confirmPassword: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
   }, { validators: passwordsMatch });
   readonly feedback = signal('');
+  
   get returnQuery(): { returnUrl: string } | null {
     const values = this.route.snapshot.queryParamMap.getAll('returnUrl');
-    return values.length === 1 && ['/mi-cuenta', '/carrito', '/admin/categorias', '/admin/productos', '/admin/usuarios', '/admin/cupones', '/checkout'].includes(values[0]!)
+    return values.length === 1 && ['/mi-cuenta', '/carrito', '/admin/categorias', '/admin/productos', '/admin/usuarios', '/admin/cupones', '/checkout', '/mis-pedidos'].includes(values[0]!)
       ? { returnUrl: values[0]! } : null;
   }
 

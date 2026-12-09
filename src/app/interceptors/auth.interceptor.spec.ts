@@ -19,9 +19,18 @@ describe('authInterceptor', () => {
     http = TestBed.inject(HttpTestingController); client = TestBed.inject(HttpClient); auth = TestBed.inject(AuthService);
   });
   afterEach(() => http.verify());
+  it('autoriza GET de historial y detalle con parámetros estrictos', () => {
+    login(); const orders = api + '/orders';
+    for (const [method, target, allowed] of [['GET', orders, true],['GET', orders + '?status=PENDING&page=2', true],['GET', orders + '/' + 'a'.repeat(24), true],
+      ['GET', orders + '?status=Pendiente', false],['GET', orders + '?page=0', false],['GET', orders + '?page=1e2', false],['GET', orders + '?page=9007199254740991', false],
+      ['GET', orders + '?page=1&page=1', false],['GET', orders + '?page[]=1', false],['GET', orders + '?userId=x', false],['GET', orders + '/' + 'a'.repeat(24) + '?page=1', false],
+      ['GET', orders + '/bad', false],['PATCH', orders + '/' + 'a'.repeat(24), false],['DELETE', orders, false],['GET', api + '/x/../orders', false],['GET', 'https://evil.example/api/orders', false]] as const) {
+      client.request(method, target).subscribe(); const request = http.expectOne(target); expect(request.request.headers.has('Authorization')).toBe(allowed); request.flush({});
+    }
+  });
   it('autoriza solo POST orders exacto, mismo origen y sin consulta', () => {
     login(); const url = api + '/orders';
-    for (const [method, target, allowed] of [['POST', url, true], ['GET', url, false], ['PATCH', url, false], ['DELETE', url, false],
+    for (const [method, target, allowed] of [['POST', url, true], ['GET', url, true], ['PATCH', url, false], ['DELETE', url, false],
       ['POST', url + '/', false], ['POST', url + '/abc', false], ['POST', url + '?x=1', false], ['POST', url + '#x', false],
       ['POST', api + '/x/../orders', false], ['POST', api + '/%6Frders', false], ['POST', 'https://evil.example/api/orders', false]] as const) {
       client.request(method, target).subscribe(); const request = http.expectOne(target);

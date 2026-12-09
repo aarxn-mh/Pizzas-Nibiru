@@ -17,3 +17,9 @@ export interface CreateOrderResponse { readonly ok: true; readonly msg: string; 
 export interface OrderErrorResponse extends CheckoutErrorResponse {
   readonly quote?: CheckoutQuoteResponse['quote']; readonly evaluatedAt?: string;
 }
+export interface OrderFilters { readonly status?: OrderStatus; readonly page?: number; }
+export interface OrderListResponse {
+  readonly ok: true; readonly orders: readonly OrderDto[];
+  readonly pagination: { readonly page: number; readonly pageSize: 20; readonly hasNext: boolean };
+}
+export interface OrderResponse { readonly ok: true; readonly order: OrderDto; }

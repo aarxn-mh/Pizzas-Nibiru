@@ -1,11 +1,11 @@
 import { computed, effect, inject, Injectable, signal } from '@angular/core';
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { finalize, Observable, ReplaySubject, timeout } from 'rxjs';
+import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
+import { catchError, defer, EMPTY, finalize, map, mergeMap, Observable, of, ReplaySubject, throwError, timeout } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { AuthService } from './auth.service';
 import { CartService } from './cart';
 import { normalizeCheckoutRequest, readError, readQuote } from './checkout.service';
-import { AcceptedQuote, CreateOrderRequest, CreateOrderResponse, ORDER_STATUSES, OrderErrorResponse } from '../interfaces/order.interface';
+import { AcceptedQuote, CreateOrderRequest, CreateOrderResponse, ORDER_STATUSES, OrderErrorResponse, OrderDto, OrderFilters, OrderListResponse, OrderResponse, OrderStatus } from '../interfaces/order.interface';
 import { CheckoutQuoteResponse } from '../interfaces/checkout.interface';
 import { CartItem } from '../interfaces/cart-item.interface';
 import { parseCouponDate } from '../validators/coupon.validators';
@@ -14,6 +14,45 @@ const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v ===
 const exact = (v: Record<string, unknown>, keys: string[]) => Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
 const invalid = (status = 400) => new HttpErrorResponse({ status, statusText: 'Contrato de pedido no válido' });
 const stamp = '2000-01-01T00:00:00.000Z';
+
+export function normalizeOrderFilters(value: unknown): Required<Pick<OrderFilters, 'page'>> & Pick<OrderFilters, 'status'> {
+  if (!object(value) || Object.keys(value).some(k => !['status','page'].includes(k)) ||
+      (Object.hasOwn(value, 'status') && !ORDER_STATUSES.includes(value['status'] as OrderStatus))) throw invalid();
+  const page = Object.hasOwn(value, 'page') ? value['page'] : 1;
+  if (typeof page !== 'number' || !Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger((page - 1) * 20)) throw invalid();
+  return Object.freeze({ page, ...(Object.hasOwn(value, 'status') ? { status: value['status'] as OrderStatus } : {}) });
+}
+
+export function readOrderDto(value: unknown): OrderDto {
+  if (!object(value)) throw invalid(502);
+  const o = value;
+  if (!exact(o, ['id','currency','items','subtotal','discount','total','coupon','deliveryType','paymentMethod','status','createdAt', ...(o['deliveryType'] === 'DELIVERY' ? ['address'] : [])]) ||
+      typeof o['id'] !== 'string' || !/^[a-f\d]{24}$/.test(o['id']) || !parseCouponDate(o['createdAt']) || !ORDER_STATUSES.includes(o['status'] as OrderStatus) ||
+      !['PICKUP','DELIVERY'].includes(o['deliveryType'] as string) || o['paymentMethod'] !== 'CASH') throw invalid(502);
+  if (o['deliveryType'] === 'DELIVERY' && (typeof o['address'] !== 'string' || !o['address'].trim() || o['address'] !== o['address'].trim() || [...o['address']].length > 500)) throw invalid(502);
+  const coupon = o['coupon'];
+  if (coupon !== null && (!object(coupon) || !exact(coupon, ['code','discountType','value']))) throw invalid(502);
+  const selection = normalizeCheckoutRequest({ items: Array.isArray(o['items']) ? o['items'].map(i => object(i) ? { productId: i['productId'], quantity: i['quantity'] } : i) : o['items'],
+    ...(object(coupon) ? { couponCode: coupon['code'] } : {}) });
+  if (!selection) throw invalid(502);
+  const q = readQuote({ ok: true, evaluatedAt: o['createdAt'], quote: { currency: o['currency'], items: o['items'], subtotal: o['subtotal'], discount: o['discount'], total: o['total'],
+    coupon: coupon === null ? { status: 'NONE' } : { status: 'APPLIED', ...coupon } } }, selection).quote;
+  return Object.freeze({ ...q, id: o['id'], coupon: q.coupon.status === 'APPLIED' ? Object.freeze({ code: q.coupon.code, discountType: q.coupon.discountType, value: q.coupon.value }) : null,
+    deliveryType: o['deliveryType'] as OrderDto['deliveryType'], ...(o['deliveryType'] === 'DELIVERY' ? { address: o['address'] as string } : {}), paymentMethod: 'CASH', status: o['status'] as OrderStatus, createdAt: o['createdAt'] as string });
+}
+
+export function readOrderList(value: unknown, filters: OrderFilters): OrderListResponse {
+  if (!object(value) || !exact(value, ['ok','orders','pagination']) || value['ok'] !== true || !Array.isArray(value['orders']) || value['orders'].length > 20 || !object(value['pagination'])) throw invalid(502);
+  const p = value['pagination'], orders = value['orders'].map(readOrderDto);
+  if (!exact(p, ['page','pageSize','hasNext']) || p['page'] !== (filters.page ?? 1) || p['pageSize'] !== 20 || typeof p['hasNext'] !== 'boolean' ||
+      (p['hasNext'] && orders.length !== 20) || new Set(orders.map(o => o.id)).size !== orders.length) throw invalid(502);
+  orders.forEach((order, index) => {
+    const previous = orders[index - 1];
+    if ((filters.status && order.status !== filters.status) || (previous && (previous.createdAt < order.createdAt || (previous.createdAt === order.createdAt && previous.id <= order.id)))) throw invalid(502);
+  });
+  return Object.freeze({ ok: true, orders: Object.freeze(orders), pagination: Object.freeze({ page: p['page'] as number, pageSize: 20, hasNext: p['hasNext'] }) });
+}
+
 export function normalizeOrderRequest(v: unknown): CreateOrderRequest | null {
   try {
     if (!object(v) || Object.keys(v).some(k => !['items','couponCode','deliveryType','address','paymentMethod','acceptedQuote','idempotencyKey'].includes(k))) return null;
@@ -30,28 +69,26 @@ export function normalizeOrderRequest(v: unknown): CreateOrderRequest | null {
       paymentMethod: 'CASH', acceptedQuote: quote as AcceptedQuote, idempotencyKey: v['idempotencyKey'].toLowerCase() });
   } catch { return null; }
 }
+
 export function readOrderResponse(v: unknown, intent: CreateOrderRequest): CreateOrderResponse {
   if (!object(v) || !exact(v, ['ok','msg','order']) || v['ok'] !== true || typeof v['msg'] !== 'string' || !v['msg'].trim() || !object(v['order'])) throw invalid(502);
-  const o = v['order'];
-  if (!exact(o, ['id','currency','items','subtotal','discount','total','coupon','deliveryType','paymentMethod','status','createdAt', ...(intent.deliveryType === 'DELIVERY' ? ['address'] : [])]) ||
-      typeof o['id'] !== 'string' || !/^[a-f\d]{24}$/.test(o['id']) || !parseCouponDate(o['createdAt']) || !ORDER_STATUSES.includes(o['status'] as never) ||
-      o['deliveryType'] !== intent.deliveryType || o['paymentMethod'] !== intent.paymentMethod || o['address'] !== intent.address) throw invalid(502);
-  const coupon = o['coupon'];
-  if (coupon !== null && (!object(coupon) || !exact(coupon, ['code','discountType','value']))) throw invalid(502);
-  const quote = readQuote({ ok: true, evaluatedAt: o['createdAt'], quote: { currency: o['currency'], items: o['items'], subtotal: o['subtotal'], discount: o['discount'], total: o['total'],
-    coupon: coupon === null ? { status: 'NONE' } : { status: 'APPLIED', ...coupon } } }, intent).quote;
+  const order = readOrderDto(v['order']);
+  if (order.deliveryType !== intent.deliveryType || order.address !== intent.address || order.paymentMethod !== intent.paymentMethod) throw invalid(502);
+  const quote = readQuote({ ok: true, evaluatedAt: order.createdAt, quote: { currency: order.currency, items: order.items, subtotal: order.subtotal, discount: order.discount, total: order.total,
+    coupon: order.coupon === null ? { status: 'NONE' } : { status: 'APPLIED', ...order.coupon } } }, intent).quote;
   if (JSON.stringify(quote) !== JSON.stringify(intent.acceptedQuote)) throw invalid(502);
-  return Object.freeze({ ok: true, msg: v['msg'], order: Object.freeze({ ...quote, coupon: quote.coupon.status === 'APPLIED' ? Object.freeze({ code: quote.coupon.code, discountType: quote.coupon.discountType, value: quote.coupon.value }) : null,
-    id: o['id'], deliveryType: intent.deliveryType, ...(intent.address === undefined ? {} : { address: intent.address }), paymentMethod: 'CASH',
-    status: o['status'] as CreateOrderResponse['order']['status'], createdAt: o['createdAt'] as string }) });
+  return Object.freeze({ ok: true, msg: v['msg'], order });
 }
+
 export interface OrderAttempt {
   readonly identity: string; readonly generation: number; readonly body: CreateOrderRequest; readonly cartRef: readonly CartItem[];
   readonly phase: 'pending' | 'uncertain' | 'rejected' | 'blocked' | 'confirmed'; readonly uncertain: boolean;
   readonly message: string; readonly response?: CreateOrderResponse; readonly httpStatus?: number;
   readonly error?: OrderErrorResponse; readonly freshQuote?: CheckoutQuoteResponse;
 }
+
 @Injectable({ providedIn: 'root' })
+
 export class OrderService {
   private readonly http = inject(HttpClient);
   private readonly auth = inject(AuthService);
@@ -64,6 +101,37 @@ export class OrderService {
   constructor() {
     effect(() => { const a = this.value(); if (a && !this.current(a)) { this.owner = null; this.value.set(null); } });
   }
+  
+  getOrders(filters: OrderFilters = {}): Observable<OrderListResponse> {
+    return defer(() => {
+      const normalized = normalizeOrderFilters(filters);
+      let params = new HttpParams().set('page', normalized.page);
+      if (normalized.status) params = params.set('status', normalized.status);
+      return this.read(environment.apiUrl + '/orders', params, value => readOrderList(value, normalized));
+    });
+  }
+  
+  getOrderById(id: string): Observable<OrderResponse> {
+    return defer(() => {
+      if (typeof id !== 'string' || !/^[a-f\d]{24}$/i.test(id)) return throwError(() => invalid());
+      const normalized = id.toLowerCase();
+      return this.read(environment.apiUrl + '/orders/' + normalized, new HttpParams(), value => {
+        if (!object(value) || !exact(value, ['ok','order']) || value['ok'] !== true) throw invalid(502);
+        const order = readOrderDto(value['order']); if (order.id !== normalized) throw invalid(502);
+        return Object.freeze({ ok: true as const, order });
+      });
+    });
+  }
+  
+  private read<T>(url: string, params: HttpParams, decode: (value: unknown) => T): Observable<T> {
+    return defer(() => {
+      const session = this.auth.authenticationSnapshot();
+      if (!session || session.user.role !== 'CLIENT_ROLE') return throwError(() => invalid(session ? 403 : 401));
+      const current = () => this.auth.isCurrent(session.generation) && this.auth.user()?.id === session.user.id && this.auth.role() === 'CLIENT_ROLE';
+      return this.http.get<unknown>(url, { params }).pipe(mergeMap(value => current() ? of(value) : EMPTY), map(decode), catchError((error: unknown) => current() ? throwError(() => error) : EMPTY));
+    });
+  }
+  
   createOrder(input: CreateOrderRequest, cartRef: readonly CartItem[]): Observable<CreateOrderResponse> {
     const result = new ReplaySubject<CreateOrderResponse>(1);
     const session = this.auth.authenticationSnapshot(), body = normalizeOrderRequest(input);
@@ -74,11 +142,13 @@ export class OrderService {
     this.send({ identity: session.user.id, generation: session.generation, body, cartRef, phase: 'pending', uncertain: false, message: 'Registrando pedido…' }, result);
     return result.asObservable();
   }
+  
   retryOrder(): Observable<CreateOrderResponse> {
     const result = new ReplaySubject<CreateOrderResponse>(1), a = this.attempt();
     if (!a || a.phase !== 'uncertain') { result.error(invalid()); return result.asObservable(); }
     this.send({ ...a, phase: 'pending', message: 'Comprobando el resultado del mismo pedido…' }, result); return result.asObservable();
   }
+  
   dismissConfirmed(): void { if (this.attempt()?.phase === 'confirmed') this.value.set(null); }
   private send(a: OrderAttempt, result: ReplaySubject<CreateOrderResponse>): void {
     const owner = {}; this.owner = owner; this.value.set(a);
@@ -101,6 +171,7 @@ export class OrderService {
       },
     });
   }
+  
   private fail(a: OrderAttempt, failure: unknown): void {
     const error = failure instanceof HttpErrorResponse ? failure : invalid(0);
     if (error.status === 401) { this.auth.invalidateIfCurrent(a.generation); this.value.set(null); return; }

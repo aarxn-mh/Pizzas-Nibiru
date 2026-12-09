@@ -72,12 +72,20 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     
     const protectedOperation = (destination.pathname === me && ['GET', 'PATCH'].includes(req.method)) ||
       (req.method === 'PATCH' && [me + '/email', me + '/password'].includes(destination.pathname));
-    const checkoutQuote = req.method === 'POST' && query.length === 0 &&
-      destination.pathname === `${api.pathname.replace(/\/$/, '')}/checkout/quote`;
-    const createOrder = req.method === 'POST' && query.length === 0 &&
-      destination.pathname === `${api.pathname.replace(/\/$/, '')}/orders`;
+    const checkoutQuote = req.method === 'POST' && query.length === 0 && destination.pathname === `${api.pathname.replace(/\/$/, '')}/checkout/quote`;
+    const createOrder = req.method === 'POST' && query.length === 0 && destination.pathname === `${api.pathname.replace(/\/$/, '')}/orders`;
+    
+    const orders = `${api.pathname.replace(/\/$/, '')}/orders`;
+    const orderQuery = new Set(query.map(([key]) => key)).size === query.length && query.every(([key, value]) => {
+      if (key === 'status') return ['PENDING','CONFIRMED','PREPARING','READY','DELIVERED','CANCELLED'].includes(value);
+      const page = Number(value);
+      return key === 'page' && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(page) && Number.isSafeInteger((page - 1) * 20);
+    });
+    
+    const readOrder = req.method === 'GET' && ((destination.pathname === orders && orderQuery) ||
+      (destination.pathname.startsWith(orders + '/') && /^[a-f\d]{24}$/i.test(destination.pathname.slice(orders.length + 1)) && query.length === 0));
     allowed = ['http:', 'https:'].includes(destination.protocol) && !destination.username && !destination.password &&
-      destination.origin === api.origin && !destination.hash && unmodifiedPath && (protectedOperation || checkoutQuote || createOrder || adminList || adminItem || productList || productItem || userList || userItem || couponList || couponItem);
+      destination.origin === api.origin && !destination.hash && unmodifiedPath && (protectedOperation || checkoutQuote || createOrder || readOrder || adminList || adminItem || productList || productItem || userList || userItem || couponList || couponItem);
   } catch { /* Una URL ajena o inválida no recibe nuestras credenciales. */ }
   
   if (!allowed || req.headers.has('Authorization')) return next(req);

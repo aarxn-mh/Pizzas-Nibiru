@@ -37,6 +37,7 @@ describe('Header', () => {
       await fixture.whenStable(); const link = fixture.nativeElement.querySelector('.admin-link');
       if (role === 'ADMIN_ROLE') expect(link.getAttribute('href')).toBe('/admin/categorias'); else expect(link).toBeNull();
       expect(fixture.nativeElement.querySelector('.account-name').getAttribute('href')).toBe('/mi-cuenta');
+      expect(!!fixture.nativeElement.querySelector('a[href="/mis-pedidos"]')).toBe(role === 'CLIENT_ROLE');
       expect(!!fixture.nativeElement.querySelector('.basket')).toBe(role !== 'ADMIN_ROLE');
       expect(fixture.nativeElement.querySelectorAll('a[href="/carrito"]').length).toBe(role === 'ADMIN_ROLE' ? 0 : 1);
     }
@@ -53,11 +54,11 @@ describe('Header', () => {
     http.expectOne(environment.apiUrl + '/auth/login').flush({ ok: true, token: 'a', expiresIn: 1800,
       user: { id: 'a', firstName: name, lastName: 'Demo', email: 'a@example.com', phone: '123', role: 'CLIENT_ROLE' } });
     await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('.account-name').textContent).toBe(name);
+    expect(fixture.nativeElement.querySelector('.account-user').textContent).toBe(name);
     expect(fixture.nativeElement.querySelector('.account-name').getAttribute('href')).toBe('/mi-cuenta');
     expect(fixture.nativeElement.querySelector('.account-name').getAttribute('aria-label')).toBe('Mi cuenta de ' + name);
     expect(fixture.nativeElement.querySelector('a.login')).toBeNull();
-    expect(fixture.nativeElement.querySelectorAll('nav a').length).toBe(4);
+    expect(fixture.nativeElement.querySelectorAll('nav a').length).toBe(5);
     (fixture.nativeElement.querySelector('.logout') as HTMLButtonElement).click();
     await fixture.whenStable();
     expect(auth.user()).toBeNull();

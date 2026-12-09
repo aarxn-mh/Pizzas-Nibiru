@@ -54,6 +54,7 @@ describe('CheckoutPage con servicios reales y HTTP controlado', () => {
     ready(); fixture.nativeElement.querySelector('.confirm-button').click(); sync(); expect(page.canConfirm()).toBe(false);
     page.confirmOrder(); finishOrder(); http.expectNone(api + '/orders'); expect(cart.items()).toEqual([]);
     expect(fixture.nativeElement.querySelector('#order-registered-title').textContent).toContain('¡Pedido registrado!');
+    expect(fixture.nativeElement.querySelector('a[href="/mis-pedidos"]').textContent).toContain('Ver mis pedidos');
     expect(fixture.nativeElement.textContent).toContain('Pendiente de aceptación'); expect(fixture.nativeElement.textContent).not.toContain('Tu carrito está vacío');
   });
   it('valida dirección en puntos de código y omite address al recoger', () => {

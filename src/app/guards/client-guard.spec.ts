@@ -25,6 +25,17 @@ describe('ClientGuard', () => {
     const value = TestBed.runInInjectionContext(() => clientGuard({} as ActivatedRouteSnapshot, { url: '/checkout' } as RouterStateSnapshot));
     return isObservable(value) ? firstValueFrom(value) : Promise.resolve(value);
   }
+  function runOrders(data: any = { clientDestination: 'orders' }) {
+    const value = TestBed.runInInjectionContext(() => clientGuard({ data } as ActivatedRouteSnapshot, { url: '/mis-pedidos' } as RouterStateSnapshot));
+    return isObservable(value) ? firstValueFrom(value) : Promise.resolve(value);
+  }
+  it('Mis pedidos conserva retorno y destinos internos seguros', async () => {
+    expect(serialize(await runOrders())).toBe('/login?returnUrl=%2Fmis-pedidos');
+    expect(serialize(await runOrders({ clientDestination: 'https://evil.example' }))).toBe('/login?returnUrl=%2Fcheckout');
+  });
+  it('Mis pedidos permite cliente comprobado', async () => { login(); const pending = runOrders(); http.expectOne(api + '/auth/me').flush({ ok: true, user }); expect(await pending).toBe(true); });
+  it('Mis pedidos envía fallo temporal a Mi cuenta sin perder rol', async () => { login(); const pending = runOrders(); http.expectOne(api + '/auth/me').flush({}, { status: 503, statusText: 'Unavailable' }); expect(serialize(await pending)).toBe('/mi-cuenta?ordersUnavailable=1'); expect(auth.role()).toBe('CLIENT_ROLE'); });
+  it('Mis pedidos excluye administradores', async () => { login('ADMIN_ROLE'); const pending = runOrders(); http.expectOne(api + '/auth/me').flush({ ok: true, user: { ...user, role: 'ADMIN_ROLE' } }); expect(serialize(await pending)).toBe('/home'); });
   it('visitante vuelve al destino exacto después del Login', async () => {
     expect(serialize(await run())).toBe('/login?returnUrl=%2Fcheckout'); http.expectNone(api + '/auth/me');
   });

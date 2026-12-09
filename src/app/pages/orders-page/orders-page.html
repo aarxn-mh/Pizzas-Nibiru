@@ -1,0 +1,68 @@
+<div class="container orders-page">
+  <a class="back-link" routerLink="/menu">← Regresar al menú</a>
+  <header class="page-heading"><p class="eyebrow">PIZZAS NIBIRU</p><h1>Mis pedidos</h1><p>Consulta tus compras y su estado registrado por el restaurante.</p></header>
+  <div class="history-tools">
+    <label for="order-status">Estado del pedido
+      <select id="order-status" [value]="status()" (change)="changeStatus($any($event.target).value)" [disabled]="blocked()">
+        <option value="">Todos</option>
+        @for (state of states; track state) { <option [value]="state">{{ labels[state] }}</option> }
+      </select>
+    </label>
+    <button type="button" (click)="refresh()" [disabled]="loading() || blocked()">Actualizar historial</button>
+  </div>
+  @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+  <div class="history-layout" [class.has-detail]="selected()">
+    <section aria-labelledby="orders-list-title" [attr.aria-busy]="loading()">
+      <h2 id="orders-list-title" tabindex="-1">Historial de pedidos</h2>
+      @if (loading()) { <p role="status">Consultando tus pedidos…</p> }
+      @if (list(); as result) {
+        <p class="help">Página {{ result.pagination.page }} · {{ result.orders.length }} pedidos en esta página</p>
+        <div class="order-cards">
+          @for (order of result.orders; track order.id) {
+            <article class="order-card" [class.selected]="selected() === order.id">
+              <div class="card-heading"><h3>Pedido <span class="identifier">{{ order.id }}</span></h3><span class="status" [class.cancelled]="order.status === 'CANCELLED'">{{ labels[order.status] }}</span></div>
+              <time [attr.datetime]="order.createdAt">{{ date(order.createdAt) }}</time>
+              <ul>@for (line of order.items; track line.productId) { <li>{{ line.quantity }} × {{ line.name }}</li> }</ul>
+              <p class="help">{{ order.deliveryType === 'DELIVERY' ? 'Entrega a domicilio' : 'Recoger en restaurante' }}</p>
+              <div class="card-bottom"><strong>{{ order.total | currency:'MXN':'symbol':'1.2-2':'es-MX' }} MXN</strong><button type="button" (click)="openDetail(order.id)" [attr.data-order-id]="order.id" [attr.aria-label]="'Ver detalles del pedido ' + order.id">Ver detalles</button></div>
+            </article>
+          } @empty {
+            <div class="empty-card" role="status"><h3>No hay pedidos en esta página</h3><p>{{ status() ? 'No se encontraron pedidos con este estado.' : 'Cuando registres un pedido, podrás consultarlo aquí.' }}</p></div>
+          }
+        </div>
+      }
+      @if (!blocked() && !loading()) {
+        <nav class="pagination" aria-label="Páginas del historial">
+          <button type="button" (click)="previous()" [disabled]="page() <= 1">Anterior</button><span>Página {{ page() }}</span>
+          <button type="button" (click)="next()" [disabled]="!list()?.pagination?.hasNext">Siguiente</button>
+        </nav>
+      }
+    </section>
+    @if (selected()) {
+      <section class="detail-card" aria-labelledby="order-detail-title" [attr.aria-busy]="loadingDetail()">
+        <button class="text-button" type="button" (click)="closeDetail()">← Volver al listado</button>
+        <h2 id="order-detail-title" tabindex="-1">Detalle del pedido</h2>
+        @if (loadingDetail()) { <p role="status">Consultando el pedido…</p> }
+        @if (errorDetail()) { <p class="error" role="alert">{{ errorDetail() }}</p><button type="button" (click)="openDetail(selected()!)">Volver a consultar el detalle</button> }
+        @if (detail(); as order) {
+          <p class="identifier">{{ order.id }}</p><p class="status" [class.cancelled]="order.status === 'CANCELLED'">{{ labels[order.status] }}</p>
+          <p><time [attr.datetime]="order.createdAt">{{ date(order.createdAt) }}</time></p>
+          <ul class="detail-lines">
+            @for (line of order.items; track line.productId) {
+              <li><img [src]="line.image" alt="" width="64" height="64"><div><h3>{{ line.name }}</h3><p>{{ line.quantity }} unidades · {{ line.unitPrice | currency:'MXN':'symbol':'1.2-2':'es-MX' }} por unidad</p><strong>{{ line.lineSubtotal | currency:'MXN':'symbol':'1.2-2':'es-MX' }}</strong></div></li>
+            }
+          </ul>
+          <dl class="totals">
+            <div><dt>Subtotal</dt><dd>{{ order.subtotal | currency:'MXN':'symbol':'1.2-2':'es-MX' }}</dd></div>
+            @if (order.coupon) { <div><dt>Cupón aplicado</dt><dd>{{ order.coupon.code }}</dd></div> }
+            <div><dt>Descuento</dt><dd>{{ order.discount | currency:'MXN':'symbol':'1.2-2':'es-MX' }}</dd></div>
+            <div class="total"><dt>Total MXN</dt><dd>{{ order.total | currency:'MXN':'symbol':'1.2-2':'es-MX' }}</dd></div>
+            <div><dt>Entrega</dt><dd>@switch (order.deliveryType) { @case ('PICKUP') { Recoger en restaurante } @case ('DELIVERY') { Entrega a domicilio } }</dd></div>
+            @if (order.deliveryType === 'DELIVERY') { <div><dt>Dirección</dt><dd>{{ order.address }}</dd></div> }
+            <div><dt>Método de pago</dt><dd>Efectivo al recibir el pedido</dd></div>
+          </dl>
+        }
+      </section>
+    }
+  </div>
+</div>

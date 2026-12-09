@@ -29,7 +29,7 @@ export class LoginPage {
   readonly feedback = signal('');
   get returnUrl(): string | null {
     const values = this.route.snapshot.queryParamMap.getAll('returnUrl');
-    return values.length === 1 && ['/mi-cuenta', '/carrito', '/admin/categorias', '/admin/productos', '/admin/usuarios', '/admin/cupones', '/checkout'].includes(values[0]!) ? values[0]! : null;
+    return values.length === 1 && ['/mi-cuenta', '/carrito', '/admin/categorias', '/admin/productos', '/admin/usuarios', '/admin/cupones', '/checkout', '/mis-pedidos'].includes(values[0]!) ? values[0]! : null;
   }
   get returnQuery(): { returnUrl: string } | null { const value = this.returnUrl; return value ? { returnUrl: value } : null; }
 
@@ -106,7 +106,7 @@ export class LoginPage {
           this.form.controls.password.reset('', { emitEvent: false });
           // Una lista cerrada y un único valor evitan destinos externos o ambiguos.
           const destination = this.returnUrl ?? '/home';
-          void this.router.navigateByUrl(['/carrito', '/checkout'].includes(destination) && this.auth.role() !== 'CLIENT_ROLE' ? '/home' : destination);
+          void this.router.navigateByUrl(['/carrito', '/checkout', '/mis-pedidos'].includes(destination) && this.auth.role() !== 'CLIENT_ROLE' ? '/home' : destination);
         }
       },
       error: (error: unknown) => this.feedback.set(authErrorMessage(error)),

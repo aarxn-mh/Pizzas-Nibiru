@@ -31,6 +31,43 @@ describe('OrderService: intento compartido e idempotencia', () => {
     cart.addProduct(id, 2);
   });
   afterEach(() => http.verify());
+  const history = () => ({ ok: true, orders: [response(body()).order], pagination: { page: 1, pageSize: 20, hasNext: false } });
+  it('GET construye HttpParams y conserva el carrito', () => {
+    const original = cart.items(); let result: any;
+    service.getOrders({ status: 'PENDING', page: 2 }).subscribe(v => result = v);
+    const request = http.expectOne(endpoint + '?page=2&status=PENDING'); expect(request.request.method).toBe('GET');
+    request.flush({ ok: true, orders: [], pagination: { page: 2, pageSize: 20, hasNext: false } }); expect(result.orders).toEqual([]); expect(cart.items()).toBe(original); expect(service.attempt()).toBeNull();
+  });
+  for (const filters of [null, [], { extra: 1 }, { page: 0 }, { page: -1 }, { page: 1.5 }, { page: '2' }, { page: Number.MAX_SAFE_INTEGER }, { status: '' }, { status: 'Pendiente' }, { status: ['PENDING'] }])
+    it('GET rechaza filtros ' + JSON.stringify(filters), () => { let failed = false; service.getOrders(filters as any).subscribe({ error: () => failed = true }); expect(failed).toBe(true); http.expectNone(r => r.url === endpoint); });
+  for (const state of ['PENDING','CONFIRMED','PREPARING','READY','DELIVERED','CANCELLED']) it('GET admite estado ' + state, () => {
+    service.getOrders({ status: state as any }).subscribe(); const request = http.expectOne(endpoint + '?page=1&status=' + state); const value = history(); value.orders[0].status = state; request.flush(value);
+  });
+  for (const [label, mutate] of [
+    ['extra', (v: any) => v.extra = 1], ['page', (v: any) => v.pagination.page = 2], ['size', (v: any) => v.pagination.pageSize = 10],
+    ['next string', (v: any) => v.pagination.hasNext = 'true'], ['next short', (v: any) => v.pagination.hasNext = true],
+    ['duplicate', (v: any) => v.orders.push(v.orders[0])], ['too many', (v: any) => v.orders = Array.from({ length: 21 }, () => v.orders[0])],
+    ['ascending date', (v: any) => v.orders.push({ ...v.orders[0], id: 'c'.repeat(24), createdAt: '2028-01-15T00:00:00.000Z' })],
+    ['ascending id', (v: any) => v.orders.push({ ...v.orders[0], id: 'c'.repeat(24) })], ['private', (v: any) => v.orders[0].requestHash = 'x'],
+    ['money', (v: any) => v.orders[0].total = 19], ['address', (v: any) => v.orders[0].address = 'Unexpected'], ['state', (v: any) => v.orders[0].status = 'UNKNOWN'],
+  ] as const) it('GET rechaza respuesta ' + label, () => {
+    let failed = false; service.getOrders().subscribe({ error: () => failed = true }); const value = structuredClone(history()); mutate(value); http.expectOne(endpoint + '?page=1').flush(value); expect(failed).toBe(true);
+  });
+  it('GET valida filtro de estado y detalle correspondiente', () => {
+    let failed = false; service.getOrders({ status: 'READY' }).subscribe({ error: () => failed = true }); http.expectOne(endpoint + '?page=1&status=READY').flush(history()); expect(failed).toBe(true);
+    let result: any; service.getOrderById('B'.repeat(24)).subscribe(v => result = v); http.expectOne(endpoint + '/' + 'b'.repeat(24)).flush({ ok: true, order: history().orders[0] }); expect(result.order.id).toBe('b'.repeat(24));
+    failed = false; service.getOrderById('a'.repeat(24)).subscribe({ error: () => failed = true }); http.expectOne(endpoint + '/' + 'a'.repeat(24)).flush({ ok: true, order: history().orders[0] }); expect(failed).toBe(true);
+  });
+  for (const id of ['bad','a'.repeat(23),'g'.repeat(24),'a'.repeat(24) + '?x=1']) it('GET rechaza ID ' + id, () => { let failed = false; service.getOrderById(id).subscribe({ error: () => failed = true }); expect(failed).toBe(true); http.expectNone(r => r.url.startsWith(endpoint)); });
+  it('GET no altera escritura pendiente ni resuelve un intento incierto', () => {
+    const b = body(), pending = create(b), original = cart.items(), before = service.attempt();
+    service.getOrders().subscribe(); http.expectOne(endpoint + '?page=1').flush(history()); expect(service.attempt()).toBe(before); expect(cart.items()).toBe(original); expect(pending.cancelled).toBe(false);
+    pending.error(new ProgressEvent('error')); const uncertain = service.attempt(); service.getOrderById('b'.repeat(24)).subscribe(); http.expectOne(endpoint + '/' + 'b'.repeat(24)).flush({ ok: true, order: history().orders[0] });
+    expect(service.attempt()).toBe(uncertain); expect(service.attempt()!.phase).toBe('uncertain'); expect(cart.items()).toBe(original);
+  });
+  it('GET descarta la respuesta de otra generación', () => {
+    let seen = false; service.getOrders().subscribe(() => seen = true); const request = http.expectOne(endpoint + '?page=1'); login('c'.repeat(24)); request.flush(history()); expect(seen).toBe(false);
+  });
   for (const status of [201,200]) it('valida y confirma HTTP ' + status, () => {
     const b = body(), original = cart.items(), request = create(b); expect(request.request.method).toBe('POST'); expect(request.request.headers.get('Authorization')).toBe('Bearer demo-' + user.id);
     expect(request.request.body).toEqual(b); expect(service.attempt()!.cartRef).toBe(original); expect(Object.isFrozen(request.request.body.acceptedQuote.items[0])).toBe(true);

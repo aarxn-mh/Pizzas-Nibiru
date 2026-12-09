@@ -7,6 +7,12 @@ import { AuthService } from '../../services/auth.service';
 import { Footer } from './footer';
 
 describe('Footer', () => {
+  it('Mis pedidos está disponible únicamente para clientes', async () => {
+    const role = signal<string | null>(null);
+    TestBed.configureTestingModule({ imports: [Footer], providers: [provideRouter([]), { provide: AuthService, useValue: { role } }] });
+    const fixture = TestBed.createComponent(Footer);
+    for (const value of [null,'CLIENT_ROLE','ADMIN_ROLE']) { role.set(value); await fixture.whenStable(); expect(!!fixture.nativeElement.querySelector('a[href="/mis-pedidos"]')).toBe(value === 'CLIENT_ROLE'); }
+  });
   it('renders links to existing routes', async () => {
     TestBed.configureTestingModule({ imports: [Footer], providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()] });
     const fixture = TestBed.createComponent(Footer);

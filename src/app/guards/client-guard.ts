@@ -6,13 +6,14 @@ import { AuthService } from '../services/auth.service';
 
 export const clientGuard: CanActivateFn = (route, state) => {
   const auth = inject(AuthService), router = inject(Router);
-  const login = () => router.createUrlTree(['/login'], { queryParams: { returnUrl: '/checkout' } });
+  const orders = route.data?.['clientDestination'] === 'orders';
+  const login = () => router.createUrlTree(['/login'], { queryParams: { returnUrl: orders ? '/mis-pedidos' : '/checkout' } });
   const session = auth.authenticationSnapshot();
   if (!session) return login();
   const denied = (temporary = false) => {
     if (!auth.authenticationSnapshot()) return login();
     return temporary && auth.isCurrent(session.generation) && auth.role() === 'CLIENT_ROLE'
-      ? router.createUrlTree(['/carrito'], { queryParams: { checkoutUnavailable: '1' } }) : router.createUrlTree(['/home']);
+      ? router.createUrlTree(orders ? ['/mi-cuenta'] : ['/carrito'], { queryParams: orders ? { ordersUnavailable: '1' } : { checkoutUnavailable: '1' } }) : router.createUrlTree(['/home']);
   };
   return auth.getMe().pipe(
     timeout({ first: 10000 }), defaultIfEmpty(null),

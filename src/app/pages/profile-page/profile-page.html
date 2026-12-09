@@ -2,6 +2,8 @@
   <header class="page-heading">
     <p class="eyebrow">Pizzas Nibiru <span aria-hidden="true">✦</span></p>
     <h1>Mi cuenta</h1>
+    @if (auth.role() === 'CLIENT_ROLE') { <a routerLink="/mis-pedidos">Mis pedidos</a> }
+    @if (ordersUnavailable()) { <p role="status">No fue posible comprobar el acceso a Mis pedidos. Verifica tu sesión y vuelve a intentarlo.</p> }
     <p>Consulta y actualiza tu nombre, apellidos y teléfono.</p>
   </header>
   @if (auth.user(); as user) {

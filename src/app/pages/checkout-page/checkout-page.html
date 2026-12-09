@@ -39,7 +39,15 @@
         @if (order.deliveryType === 'DELIVERY') { <div><dt>Dirección</dt><dd>{{ order.address }}</dd></div> }
         <div><dt>Método de pago</dt><dd>Efectivo al recibir el pedido</dd></div>
       </dl>
-      <a class="button" routerLink="/menu" (click)="orders.dismissConfirmed()">Regresar al menú</a>
+      <div class="receipt-actions">
+        <a class="button" routerLink="/menu" (click)="orders.dismissConfirmed()">Regresar al menú</a>
+        @if (auth.role() === 'CLIENT_ROLE') {
+          <a class="receipt-orders-link" routerLink="/mis-pedidos">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4H5v17h14V4h-3M9 3h6v4H9zM8 12h8M8 16h5"/></svg>
+            <span>Ver mis pedidos</span><span aria-hidden="true">→</span>
+          </a>
+        }
+      </div>
     </section>
   } @else if (customer(); as user) {
     @if (!cart.items().length) {

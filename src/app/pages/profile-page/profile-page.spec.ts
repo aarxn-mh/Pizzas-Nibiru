@@ -49,6 +49,11 @@ describe('ProfilePage', () => {
     const page = await harness.navigateByUrl('/mi-cuenta', ProfilePage);
     return { harness, page };
   }
+  it('actualiza el aviso de Mis pedidos al reutilizar Mi cuenta', async () => {
+    const { harness } = await open(); me().flush({ ok: true, user }); await harness.fixture.whenStable();
+    await harness.navigateByUrl('/mi-cuenta?ordersUnavailable=1', ProfilePage); await harness.fixture.whenStable();
+    expect(harness.routeNativeElement!.textContent).toContain('No fue posible comprobar el acceso a Mis pedidos');
+  });
   it('loads once, blocks simultaneous refresh, updates shared data and renders safe semantic fields', async () => {
     const { harness, page } = await open();
     const deadline = auth.authenticationSnapshot()!.expiresAt;
@@ -177,7 +182,7 @@ describe('ProfilePage', () => {
     expect(page.editing()).toBe(false); expect(page.submitting()).toBe(false);
     expect(page.feedback()).toBe('Información actualizada correctamente.');
     expect(harness.routeNativeElement!.textContent).toContain('Confirmada');
-    expect(header.nativeElement.querySelector('.account-name').textContent).toBe('Confirmada');
+    expect(header.nativeElement.querySelector('.account-user').textContent).toBe('Confirmada');
     expect(auth.authenticationSnapshot()).toEqual({ ...before, user: updated });
     expect(cart.totalQuantity()).toBe(2);
   });
